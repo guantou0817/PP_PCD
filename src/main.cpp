@@ -34,7 +34,7 @@ int main(int argc, char** argv) {
 
     // ---- Person 2：建樹（循序，Amdahl 瓶頸）----
     double t = omp_get_wtime();
-    KDTree tree(pc);
+    KDTree tree(pc, 16);
     const double t_build = omp_get_wtime() - t;
 
     // ---- Person 2 + 3：分區、估計、分配 → 執行計畫 ----

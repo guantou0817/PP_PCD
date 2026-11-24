@@ -1,63 +1,356 @@
+
 #pragma once
-// ===================== Person 2ï¼šKD-tree =====================
-// å°æ‡‰ä»‹é¢è¡¨ï¼šbuild_kdtree()ã€get_neighbors()
-// ç›®å‰æ˜¯ã€Œå¯ç·¨è­¯çš„æ›¿èº«ã€ï¼šperm/å­æ¨¹ç”¨éè¿´ä¸­ä½æ•¸åˆ‡åˆ†ï¼ˆæ­£ç¢ºï¼‰ï¼Œ
-// knn æš«æ™‚å‘¼å«æš´åŠ›æ³•ã€‚Person 2 æŠŠ knn æ›æˆçœŸæ­£çš„æ¨¹æœå°‹å³å¯ï¼Œä»‹é¢ä¸è®Šã€‚
+
+// ===================== Person 2¡GKD-tree =====================
+// ¹ïÀ³¤¶­±ªí¡Gbuild_kdtree()¡Bget_neighbors()
+//
+// ¨Ï¥Î KD-tree ¶i¦æ kNN ·j´M¡C
+// Node «O¦s«Øºc®Éªº¤Á¤À¸ê°T¡AÁ×§K»¼°j±Æ¦C perm_ «á
+// ¾É­P·j´M¨Ï¥Î¿ù»~ªº¤Á¤À¥­­±¡C
+
 #include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#include <utility>
 #include <vector>
+
 #include "neighbor_search.hpp"
 
-struct Region { int begin, end; };   // perm è£¡çš„ [begin, end)ï¼Œä¸€æ£µå­æ¨¹ = ä¸€å€‹å€åŸŸ
+struct Region {
+    int begin, end;   // perm ¸Ìªº [begin, end)¡A¤@´Ê¤l¾ğ = ¤@­Ó°Ï°ì
+};
 
 class KDTree : public NeighborSearch {
 public:
-    // build_kdtree()ï¼šPoint Cloud â†’ KD-treeï¼ˆå»ºä¸€æ¬¡ï¼Œä¹‹å¾Œå”¯è®€ï¼Œæ‰€æœ‰ thread å…±ç”¨ï¼‰
-    KDTree(const PointCloud& pc, int leaf_size = 16) : pc_(pc), B_(leaf_size), brute_(pc) {
+    // «Øºc KD-tree
+    // «Øºc§¹¦¨«á°ßÅª¡A©Ò¦³ thread ¥i¥H¦@¥Î
+    KDTree(const PointCloud& pc, int leaf_size = 16)
+        : pc_(pc), B_(leaf_size), root_(-1) {
+
+        if (B_ < 1) {
+            throw std::invalid_argument("leaf_size must be >= 1");
+        }
+
         perm_.resize(pc.size());
-        for (int i = 0; i < pc.size(); ++i) perm_[i] = i;
-        build(0, pc.size(), 0);
+        for (int i = 0; i < pc.size(); ++i) {
+            perm_[i] = i;
+        }
+
+        if (pc.size() > 0) {
+            root_ = build(0, pc.size(), 0);
+        }
     }
 
-    // get_neighbors()ï¼šç¬¬ q é» â†’ æœ€è¿‘ k é»ï¼ˆå«è‡ªå·±ï¼‰ï¼Œdist ç”±è¿‘åˆ°é 
+    // ²Ä q ÂI ¡÷ ³Ìªñ k ­ÓÂI¡]§t¦Û¤v¡^
+    // dist ¥Ñªñ¨ì»·¡A³æ¦ì¬°¹ê»Ú¶ZÂ÷
     void knn(int q, int k, int* idx, double* dist) const override {
-        int unused; knn_count<false>(q, k, idx, dist, unused);
-    }
-    // è¨ˆæ•¸ç‰ˆæœ¬ï¼švisits = é€™æ¬¡æŸ¥è©¢é€²å…¥çš„ç¯€é»æ•¸ï¼ˆå…§éƒ¨ + leafï¼‰ï¼Œçµ¦ estimate_workload() ç”¨
-    template <bool COUNT>
-    void knn_count(int q, int k, int* idx, double* dist, int& visits) const {
-        visits = 0;
-        brute_.knn(q, k, idx, dist);   // TODO(Person 2)ï¼šæ›æˆæ¨¹æœå°‹ï¼ŒCOUNT æ™‚ç´¯åŠ  visits
+        int visits = 0;
+        knn_count<false>(q, k, idx, dist, visits);
     }
 
-    // KD-tree é †åºï¼šåŒä¸€æ£µå­æ¨¹çš„é»åœ¨ perm è£¡æ˜¯é€£çºŒä¸€æ®µï¼ˆP3â€“P5 ä½¿ç”¨ï¼‰
-    const std::vector<int>& perm() const { return perm_; }
-    // æ·±åº¦ d çš„æ‰€æœ‰å­æ¨¹ï¼ˆå…± 2^d å€‹ï¼‰ï¼Œä¾› partition_regions() ä½¿ç”¨
+    // ­p¼Æª©¥»¡G
+    // visits = ³o¦¸¬d¸ß¶i¤Jªº¸`ÂI¼Æ¡]internal + leaf¡^
+    template <bool COUNT>
+    void knn_count(
+        int q,
+        int k,
+        int* idx,
+        double* dist,
+        int& visits
+    ) const {
+
+        visits = 0;
+
+        const int n = pc_.size();
+
+        if (q < 0 || q >= n) {
+            throw std::out_of_range("query point index out of range");
+        }
+
+        if (k <= 0 || k > n) {
+            throw std::invalid_argument(
+                "k must be between 1 and point count"
+            );
+        }
+
+        // Max-Heap¡G
+        // heap.front() ¬O¥Ø«e k ­Ó­Ô¿ïÂI¤¤³Ì»·ªº¤@­Ó¡C
+        // pair ¥ı¤ñ¸û¶ZÂ÷¥­¤è¡A¦A¤ñ¸û­ì©l point index¡C
+        std::vector<std::pair<double, int>> best;
+        best.reserve(k);
+
+        const double qx = pc_.x[q];
+        const double qy = pc_.y[q];
+        const double qz = pc_.z[q];
+
+        search<COUNT>(
+            root_,
+            qx, qy, qz,
+            k, best, visits
+        );
+
+        // ¨Ì¶ZÂ÷¥­¤è¥Ñªñ¨ì»·±Æ§Ç
+        std::sort_heap(best.begin(), best.end());
+
+        for (int i = 0; i < k; ++i) {
+            idx[i] = best[i].second;
+            dist[i] = std::sqrt(best[i].first);
+        }
+    }
+
+    // KD-tree ¶¶§Ç¡G¦P¤@´Ê¤l¾ğªºÂI¦b perm ¸Ì³sÄò
+    const std::vector<int>& perm() const {
+        return perm_;
+    }
+
+    // ²`«× d ªº©Ò¦³¤l¾ğ°Ï¶¡¡A¨Ñ partition_regions() ¨Ï¥Î
     std::vector<Region> subtree_ranges(int depth) const {
         std::vector<Region> out;
         collect(0, (int)perm_.size(), 0, depth, out);
         return out;
     }
-    int max_depth() const {               // âŒŠlog2(N/B)âŒ‹ï¼šd çš„ä¸Šé™
-        int d = 0; while (((long)pc_.size() >> (d + 1)) >= B_) ++d; return d;
+
+    int max_depth() const {
+        int n = static_cast<int>(pc_.size());
+        int depth = 0;
+
+        // ¨C¦¸ªuµÛ¸û¤jªº¤l¾ğ©¹¤U­pºâ
+        while (n > B_) {
+            n = n / 2 + n % 2;  // ceil(n / 2)
+            ++depth;
+        }
+
+        return depth;
     }
 
 private:
-    float coord(int i, int axis) const { return axis == 0 ? pc_.x[i] : axis == 1 ? pc_.y[i] : pc_.z[i]; }
-    // ä¸­ä½æ•¸åˆ‡åˆ† index é™£åˆ—ï¼Œåˆ‡åˆ†è»¸ xâ†’yâ†’z è¼ªæ›¿
-    void build(int b, int e, int depth) {
-        if (e - b <= B_) return;
-        const int axis = depth % 3, mid = b + (e - b) / 2;
-        std::nth_element(perm_.begin() + b, perm_.begin() + mid, perm_.begin() + e,
-                         [&](int a, int c) { return coord(a, axis) < coord(c, axis); });
-        build(b, mid, depth + 1); build(mid, e, depth + 1);
+    // ===================== Node =====================
+
+    struct Node {
+        int begin;
+        int end;
+
+        int axis;
+        double split_value;
+
+        int left;
+        int right;
+
+        bool is_leaf;
+    };
+
+    // ===================== Coordinate =====================
+
+    float coord(int i, int axis) const {
+        return axis == 0 ? pc_.x[i]
+             : axis == 1 ? pc_.y[i]
+                         : pc_.z[i];
     }
-    void collect(int b, int e, int depth, int target, std::vector<Region>& out) const {
-        if (depth == target || e - b <= B_) { out.push_back({b, e}); return; }
+
+    double query_coord(
+        double qx,
+        double qy,
+        double qz,
+        int axis
+    ) const {
+        return axis == 0 ? qx
+             : axis == 1 ? qy
+                         : qz;
+    }
+
+    double distance_squared(
+        int i,
+        double qx,
+        double qy,
+        double qz
+    ) const {
+
+        const double dx = pc_.x[i] - qx;
+        const double dy = pc_.y[i] - qy;
+        const double dz = pc_.z[i] - qz;
+
+        return dx * dx + dy * dy + dz * dz;
+    }
+
+    // ===================== Build =====================
+
+    // «Øºc KD-tree¡A¦^¶Ç¦¹¸`ÂI¦b nodes_ ¤¤ªº index
+    int build(int b, int e, int depth) {
+
+        const int node_id = (int)nodes_.size();
+
+        // ¥ı«Ø¥ß¸`ÂI¡A¤§«á¦A¶ñ¤J¥ª¥k¤l¸`ÂI
+        nodes_.push_back({
+            b, e,
+            -1, 0.0,
+            -1, -1,
+            true
+        });
+
+        // Leaf¡G¤£¦A¤Á¤À
+        if (e - b <= B_) {
+            return node_id;
+        }
+
+        const int axis = depth % 3;
         const int mid = b + (e - b) / 2;
-        collect(b, mid, depth + 1, target, out); collect(mid, e, depth + 1, target, out);
+
+        // ¤¤¦ì¼Æ¤Á¤À
+        std::nth_element(
+            perm_.begin() + b,
+            perm_.begin() + mid,
+            perm_.begin() + e,
+            [&](int a, int c) {
+                return coord(a, axis) < coord(c, axis);
+            }
+        );
+
+        // ­«­n¡G¥²¶·¦b»¼°j«Øºc¤l¾ğ¤§«e«O¦s¤Á¤À®y¼Ğ¡C
+        // ¥k¤l¾ğªº nth_element ¥i¯à­«·s±Æ¦C perm_[mid]¡C
+        const double split_value = coord(perm_[mid], axis);
+
+        nodes_[node_id].axis = axis;
+        nodes_[node_id].split_value = split_value;
+        nodes_[node_id].is_leaf = false;
+
+        // ¥ª¥k¤l¾ğªºÂI¤´µM¤À§O¦ì©ó [b, mid) ©M [mid, e)
+        const int left_id = build(b, mid, depth + 1);
+        const int right_id = build(mid, e, depth + 1);
+
+        nodes_[node_id].left = left_id;
+        nodes_[node_id].right = right_id;
+
+        return node_id;
     }
+
+    // ===================== Search =====================
+
+    template <bool COUNT>
+    void search(
+        int node_id,
+        double qx,
+        double qy,
+        double qz,
+        int k,
+        std::vector<std::pair<double, int>>& best,
+        int& visits
+    ) const {
+
+        if (node_id < 0) {
+            return;
+        }
+
+        const Node& node = nodes_[node_id];
+
+        // ­pºâ¶i¤Jªº¸`ÂI¼Æ
+        if constexpr (COUNT) {
+            ++visits;
+        }
+
+        // Leaf¡Gª½±µ±½´y¨ä¤¤©Ò¦³ÂI
+        if (node.is_leaf) {
+
+            for (int i = node.begin; i < node.end; ++i) {
+                const int point_id = perm_[i];
+
+                const double d2 = distance_squared(
+                    point_id, qx, qy, qz
+                );
+
+                const std::pair<double, int> candidate(
+                    d2, point_id
+                );
+
+                if ((int)best.size() < k) {
+                    best.push_back(candidate);
+                    std::push_heap(best.begin(), best.end());
+                }
+                else if (candidate < best.front()) {
+                    std::pop_heap(best.begin(), best.end());
+                    best.back() = candidate;
+                    std::push_heap(best.begin(), best.end());
+                }
+            }
+
+            return;
+        }
+
+        // Internal node¡G¨Ï¥Î«Øºc®É«O¦sªº¤Á¤À¸ê°T
+        const double q_value = query_coord(
+            qx, qy, qz, node.axis
+        );
+
+        const double delta = q_value - node.split_value;
+        const double delta2 = delta * delta;
+
+        int near_child;
+        int far_child;
+
+        if (q_value < node.split_value) {
+            near_child = node.left;
+            far_child = node.right;
+        }
+        else {
+            near_child = node.right;
+            far_child = node.left;
+        }
+
+        // ¥ı·j´M query point ©Ò¦bªº¤@°¼
+        search<COUNT>(
+            near_child,
+            qx, qy, qz,
+            k, best, visits
+        );
+
+        // ¦^·¹°ÅªK¡G
+        // ¦pªG¥Ø«e­Ô¿ïÂI¤£¨¬ k ­Ó¡A¥²¶·Ä~Äò·j´M¡C
+        // §_«h¡A¥u¦³¤Á¤À¥­­±¶ZÂ÷¤£¤j©ó¥Ø«e³Ì»·­Ô¿ïÂI®É¡A
+        // ¤~»İ­n·j´M¥t¤@°¼¡C
+        //
+        // ¨Ï¥Î <= ¬O¬°¤F«O¯dµ¥¶ZÂIªº index tie-breaking ¥¿½T©Ê¡C
+        if ((int)best.size() < k ||
+            delta2 <= best.front().first) {
+
+            search<COUNT>(
+                far_child,
+                qx, qy, qz,
+                k, best, visits
+            );
+        }
+    }
+
+    // ===================== Region Collection =====================
+
+    void collect(
+        int b,
+        int e,
+        int depth,
+        int target,
+        std::vector<Region>& out
+    ) const {
+
+        if (b >= e) {
+            return;
+        }
+
+        if (depth == target || e - b <= B_) {
+            out.push_back({b, e});
+            return;
+        }
+
+        const int mid = b + (e - b) / 2;
+
+        collect(b, mid, depth + 1, target, out);
+        collect(mid, e, depth + 1, target, out);
+    }
+
+    // ===================== Data =====================
+
     const PointCloud& pc_;
     int B_;
+
     std::vector<int> perm_;
-    BruteForceKNN brute_;
+    std::vector<Node> nodes_;
+
+    int root_;
 };
