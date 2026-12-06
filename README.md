@@ -4,7 +4,7 @@
 - 平行版 vs C++ 循序版：4 濾波 × 6 設定 × 1/2/4 threads 全部逐點相同（`scripts/test_all.sh`）
 - C++ vs 參考論文 Python（`pointcloud_filters.py`）：四種濾波 100% 一致
 
-KD-tree 已換成真正的樹搜尋（`feature/kdtree`，見 `PERSON2_API.md`）；大資料下 CPU KD-tree 與 GPU 暴力法的 label 逐點相同（10 萬、30 萬點驗證過）。
+KD-tree 已換成真正的樹搜尋（`feature/kdtree`，見 `PERSON2_API.md`）。
 
 ## 建置與測試
 ```bash
@@ -26,7 +26,6 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 | `include/regions.hpp` | P2 | `partition_regions()`、`estimate_workload()`、`assign_regions()` | 樹 → 區域 → W_j → 各 thread 的區域清單 |
 | `include/executor.hpp` | P3 | `parallel_denoise()`、`run_sequential()` | Filter + 搜尋 + 計畫 → label 陣列與 thread 統計 |
 | `include/plans.hpp` | P3 | `make_plan()` | "P1".."P5" → `ExecutionPlan` |
-| `include/gpu_executor.hpp`、`include/cuda_knn.hpp`、`src/cuda_knn.cu` | P3 | `gpu_denoise()`、`cuda_knn_all()` | Filter + 點雲 → GPU 算全部 kNN → label |
 | `src/main.cpp` | P3 | CLI | 參數 → 一行 CSV |
 | benchmark / 分析腳本 | P1 | 讀 CSV | 中位數、S_T、E_T、λ、圖表 |
 
@@ -66,28 +65,8 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
   - `INPUT=frame.bin THREADS=8 ./scripts/perf_cache.sh`：perf stat 量 L1/LLC miss（用 `--repeat` 讓濾波主導計數）
   - 兩支腳本都預設 `OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=false`
   - P4/P5 若 runtime 給的 thread 比要求少，會用 stride 接手剩下的分配表（不會漏點），並在 stderr 警告
-  - `estimate_workload()`（P5 抽樣）已平行化：各區域獨立抽樣、RNG 種子 = seed + 區域編號，cache 以 prefix sum 預先分段 → 不同 thread 數結果相同
+  - `estimate_workload()`（P5 抽樣）已平行化（P2 版本：先循序抽樣並配置 cache，再平行查 kNN）→ 不同 thread 數結果相同
   - `perf` 需要 `kernel.perf_event_paranoid ≤ 1`（實驗機預設是 4）
   - 實驗機 i9-13900KF 是大小核（8P + 16E）：T > 8 時會用到 E-core，λ 與 busy 會受影響，報告要註明
   - P2 的樹搜尋已合併，可以用大資料跑上面兩支腳本
 
-## CUDA 版本（P3，與 OpenMP 比較）
-CMake 找得到 nvcc（PATH 或 `/usr/local/cuda/bin/nvcc`）就會自動編入，否則只編 OpenMP 版（`-DUSE_CUDA=OFF` 可關閉）。
-```bash
-./build/denoise --input frame.bin --filter sor --config GPUf --threads 24 --verify --stats
-./scripts/bench_gpu.sh                      # OpenMP P3 (T=1/8/24) vs GPU vs GPUf，輸出 bench_gpu.csv
-```
-- `GPU`：GPU 暴力法 kNN，fp64、關閉 FMA、計算順序同 CPU → 與循序版逐點相同
-- `GPUf`：fp32 選出 k+4 個候選，再用 fp64 重算距離後取前 k 個 → 實測也逐點相同，速度快很多
-- GPU 只負責找鄰居；`Filter::compute/decide` 仍在 CPU（OpenMP）上跑，介面不變。GPU 版不用 KD-tree（`t_build = 0`）
-- `--stats` 印出 h2d / kernel / d2h / CPU 算值的時間
-- 初步結果（合成資料、SOR、RTX 4090 vs i9-13900KF，phase1+phase2 中位數）：
-
-  | n | OpenMP T=1 | OpenMP T=24 | GPU (fp64) | GPUf |
-  |---|---|---|---|---|
-  | 20k | 0.420 s | 0.028 s | 0.015 s | 0.0016 s |
-  | 50k | 2.59 s | 0.188 s | 0.067 s | 0.0042 s |
-  | 100k | 10.3 s | 0.861 s | 0.228 s | 0.0064 s |
-
-  兩邊都是 O(n²) 暴力法。RTX 4090 的 fp64 只有 fp32 的 1/64，所以 GPU 與 GPUf 差很多。
-  **P2 的 KD-tree 已合併，CPU 現在是 O(n log n)，這張表要重做**；屆時 GPU 端也應換成格點（uniform grid）或樹搜尋才公平。

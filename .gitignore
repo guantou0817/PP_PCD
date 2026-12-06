@@ -1,5 +1,4 @@
 build/
 sched_stats.log
 perf_cache.csv
-bench_gpu.csv
 *.label

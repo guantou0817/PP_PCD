@@ -3,16 +3,12 @@
 // ./denoise --synthetic 20000  --filter dsor --config P5 --threads 2 --verify
 //   --stats      ：在 stderr 印出每個 thread 的 busy / 排程開銷 / barrier 等待，以及 thread 綁定設定
 //   --repeat R   ：濾波重跑 R 次（給 perf stat 用，讓濾波主導計數）；CSV 報最後一次
-//   --config GPU / GPUf：CUDA 版（GPU 算全部點的 kNN；GPU = fp64 逐點一致，GPUf = fp32 選鄰居 + fp64 重算）
-//                        GPU 不用 KD-tree，t_build = 0；--threads 只影響 CPU 端算值/判斷
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <string>
-#include <memory>
-#include "gpu_executor.hpp"
 #include "plans.hpp"
 
 int main(int argc, char** argv) {
@@ -40,33 +36,20 @@ int main(int argc, char** argv) {
     const int n = pc.size();
     auto filter = make_filter(filter_name, pc);
 
-    const bool gpu = is_gpu_config(config);
-    char gpu_name[256] = "";
-    if (gpu) {
-#ifdef USE_CUDA
-        if (!cuda_init(gpu_name, sizeof gpu_name)) { std::fprintf(stderr, "no CUDA device\n"); return 1; }
-#endif
-    }
-
-    // ---- Person 2：建樹（循序，Amdahl 瓶頸）；GPU 版不需要樹，只有 --verify 時才建 ----
+    // ---- Person 2：建樹（循序，Amdahl 瓶頸）----
     double t = omp_get_wtime();
-    std::unique_ptr<KDTree> tree;
-    if (!gpu || verify) tree = std::make_unique<KDTree>(pc, 16);   // leaf size 16
-    const double t_build = gpu ? 0.0 : omp_get_wtime() - t;
+    KDTree tree(pc, 16);   // leaf size 16
+    const double t_build = omp_get_wtime() - t;
 
     // ---- Person 2 + 3：分區、估計、分配 → 執行計畫 ----
     SampleCache cache;
-    ExecutionPlan plan;
     t = omp_get_wtime();
-    if (!gpu) plan = make_plan(config, *tree, n, threads, *filter, sample_ratio, cache);
+    ExecutionPlan plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache);
     const double t_plan = omp_get_wtime() - t;
 
     // ---- Person 3：平行濾波 ----
     RunResult r;
-    GpuRunInfo ginfo;
-    for (int rep = 0; rep < repeat; ++rep)
-        r = gpu ? gpu_denoise(*filter, pc, config == "GPU", threads, &ginfo)
-                : parallel_denoise(*filter, *tree, n, plan, threads);
+    for (int rep = 0; rep < repeat; ++rep) r = parallel_denoise(*filter, tree, n, plan, threads);
 
     // ---- 指標 ----
     const int T = r.threads_used > 0 ? r.threads_used : threads;   // 用實際 thread 數算平均
@@ -81,12 +64,7 @@ int main(int argc, char** argv) {
 
     if (r.threads_used != threads)
         std::fprintf(stderr, "WARNING: requested %d threads, runtime gave %d\n", threads, r.threads_used);
-    if (stats && gpu) {
-        std::fprintf(stderr, "# %s %s gpu=\"%s\" n=%d  cpu_threads=%d\n", filter->name().c_str(),
-                     config.c_str(), gpu_name, n, threads);
-        std::fprintf(stderr, "#   h2d=%.6f  kernel=%.6f  d2h=%.6f  values(cpu)=%.6f  phase1=%.6f  phase2=%.6f\n",
-                     ginfo.h2d, ginfo.kernel, ginfo.d2h, ginfo.values, r.t_phase1, r.t_phase2);
-    } else if (stats) {
+    if (stats) {
         // phase1 時間 = busy（處理點）+ 排程開銷（向 runtime 拿 chunk）+ barrier 等待（做完等別人）
         static const char* bind_name[] = {"false", "true", "master", "close", "spread"};
         const int b = (int)omp_get_proc_bind();
@@ -108,7 +86,7 @@ int main(int argc, char** argv) {
     }
     long mismatch = -1;
     if (verify) {
-        auto ref = run_sequential(*filter, *tree, n);
+        auto ref = run_sequential(*filter, tree, n);
         mismatch = 0;
         for (int i = 0; i < n; ++i) mismatch += (ref[i] != r.label[i]);
     }
