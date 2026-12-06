@@ -62,7 +62,11 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 - **P3**：用大資料確認 busy time 與排程開銷合理；設定 `OMP_PROC_BIND=close OMP_PLACES=cores`；`perf stat` 量 cache miss。
   - `./denoise ... --stats`：stderr 印每個 thread 的 busy / 排程開銷 / barrier 等待、綁定設定、`points_ok`
   - `INPUT=frame.bin ./scripts/check_sched.sh`：各設定 × thread 數跑一遍，明細在 `sched_stats.log`
-  - `INPUT=frame.bin THREADS=8 ./scripts/perf_cache.sh`：perf stat 量 L1/LLC miss（用 `--repeat` 讓濾波主導計數）
+  - `INPUT=frame.bin CPUS=0-15 THREADS=8 ./scripts/perf_cache.sh`：perf stat 量 L1/LLC miss（用 `--repeat` 讓濾波主導計數）
+    - 預設 `OMP_WAIT_POLICY=passive`：做完的 thread 睡覺而不空轉，否則 spin-wait 會灌水 cycles 與 IPC
+    - 大小核機器要用 `CPUS` 鎖在同一種核心（實驗機 P 核 = CPU 0–15，適用 T ≤ 8）：不鎖的話 perf 的 `cpu_atom` 計數會出現沒有對應 CPU 時間的假數字；E 核也不支援 L1 miss 事件，miss 率只用 P 核計數
+    - 比較請看 **LLC miss 絕對次數**，不要看 LLC miss%：KD 順序讓走到 LLC 的存取大幅減少，分母變小，miss% 反而看起來變高
+    - 合成資料結果在 `results/perf_*.csv`（100 萬點、T=8：KD 順序 LLC miss 少 5–11 倍、IPC 1.37 → 2.44、cycles 少 44%）
   - 兩支腳本都預設 `OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=false`
   - P4/P5 若 runtime 給的 thread 比要求少，會用 stride 接手剩下的分配表（不會漏點），並在 stderr 警告
   - `estimate_workload()`（P5 抽樣）已平行化（P2 版本：先循序抽樣並配置 cache，再平行查 kNN）→ 不同 thread 數結果相同
