@@ -51,7 +51,7 @@ int main(int argc, char** argv) {
     // ---- Person 2：建樹（循序，Amdahl 瓶頸）；GPU 版不需要樹，只有 --verify 時才建 ----
     double t = omp_get_wtime();
     std::unique_ptr<KDTree> tree;
-    if (!gpu || verify) tree = std::make_unique<KDTree>(pc);
+    if (!gpu || verify) tree = std::make_unique<KDTree>(pc, 16);   // leaf size 16
     const double t_build = gpu ? 0.0 : omp_get_wtime() - t;
 
     // ---- Person 2 + 3：分區、估計、分配 → 執行計畫 ----

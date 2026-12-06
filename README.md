@@ -4,7 +4,7 @@
 - 平行版 vs C++ 循序版：4 濾波 × 6 設定 × 1/2/4 threads 全部逐點相同（`scripts/test_all.sh`）
 - C++ vs 參考論文 Python（`pointcloud_filters.py`）：四種濾波 100% 一致
 
-目前 KD-tree 的 `knn` 仍是暴力法替身（只能測小資料），由 Person 2 換成真正的樹搜尋。
+KD-tree 已換成真正的樹搜尋（`feature/kdtree`，見 `PERSON2_API.md`）；大資料下 CPU KD-tree 與 GPU 暴力法的 label 逐點相同（10 萬、30 萬點驗證過）。
 
 ## 建置與測試
 ```bash
@@ -69,7 +69,7 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
   - `estimate_workload()`（P5 抽樣）已平行化：各區域獨立抽樣、RNG 種子 = seed + 區域編號，cache 以 prefix sum 預先分段 → 不同 thread 數結果相同
   - `perf` 需要 `kernel.perf_event_paranoid ≤ 1`（實驗機預設是 4）
   - 實驗機 i9-13900KF 是大小核（8P + 16E）：T > 8 時會用到 E-core，λ 與 busy 會受影響，報告要註明
-  - 需要 P2 的樹搜尋完成後才能跑大資料；暴力法替身只適合 ≤ 2 萬點
+  - P2 的樹搜尋已合併，可以用大資料跑上面兩支腳本
 
 ## CUDA 版本（P3，與 OpenMP 比較）
 CMake 找得到 nvcc（PATH 或 `/usr/local/cuda/bin/nvcc`）就會自動編入，否則只編 OpenMP 版（`-DUSE_CUDA=OFF` 可關閉）。
@@ -90,4 +90,4 @@ CMake 找得到 nvcc（PATH 或 `/usr/local/cuda/bin/nvcc`）就會自動編入�
   | 100k | 10.3 s | 0.861 s | 0.228 s | 0.0064 s |
 
   兩邊都是 O(n²) 暴力法。RTX 4090 的 fp64 只有 fp32 的 1/64，所以 GPU 與 GPUf 差很多。
-  **P2 的 KD-tree 完成後 CPU 會變成 O(n log n)，這張表要重做**；屆時 GPU 端也應換成格點（uniform grid）或樹搜尋才公平。
+  **P2 的 KD-tree 已合併，CPU 現在是 O(n log n)，這張表要重做**；屆時 GPU 端也應換成格點（uniform grid）或樹搜尋才公平。

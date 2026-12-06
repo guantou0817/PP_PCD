@@ -3,6 +3,8 @@
 #include <stdexcept>
 #include <string>
 #include "executor.hpp"
+#include <chrono>
+#include <iostream>
 
 inline ExecutionPlan make_plan(const std::string& config, const KDTree& tree, int n, int threads,
                                const Filter& f, double sample_ratio, SampleCache& cache) {
@@ -28,10 +30,39 @@ inline ExecutionPlan make_plan(const std::string& config, const KDTree& tree, in
         plan.perm = tree.perm();
         plan.chunks = region_chunks();
         const auto model = config == "P4" ? CostModel::Count : CostModel::NodeVisit;
-        const auto W = estimate_workload(tree, regions, model, f.k(), sample_ratio,
-                                         config == "P5" ? &cache : nullptr, 1, threads);
+
+        using Clock = std::chrono::steady_clock;
+
+        auto t0 = Clock::now();
+
+        const auto W = estimate_workload(
+            tree, regions, model, f.k(), sample_ratio,
+            config == "P5" ? &cache : nullptr,
+            1, threads
+        );
+
+        auto t1 = Clock::now();
+
         plan.assignment = assign_regions(W, threads);
-        if (config == "P5") plan.cache = &cache;
+
+        auto t2 = Clock::now();
+
+        if (config == "P5") {
+            plan.cache = &cache;
+
+            const double estimate_ms =
+                std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+            const double assign_ms =
+                std::chrono::duration<double, std::milli>(t2 - t1).count();
+
+            std::cerr << "[P5 Profiling]"
+                      << " estimate_workload = " << estimate_ms << " ms"
+                      << ", assign_regions = " << assign_ms << " ms"
+                      << ", cached_points = " << cache.dist.size() / cache.k
+                      << ", cached_distances = " << cache.dist.size()
+                      << '\n';
+        }
     } else {
         throw std::runtime_error("unknown config: " + config);
     }
