@@ -73,4 +73,19 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
   - `perf` 需要 `kernel.perf_event_paranoid ≤ 1`（實驗機預設是 4）
   - 實驗機 i9-13900KF 是大小核（8P + 16E）：T > 8 時會用到 E-core，λ 與 busy 會受影響，報告要註明
   - P2 的樹搜尋已合併，可以用大資料跑上面兩支腳本
+  - 建樹平行化（`KDTree(pc, leaf, threads, mode)`，CLI `--build seq|task|par`，預設 `par`）
+    - `task`：左右子樹各一個 OpenMP task（子樹 < 16384 點不再開 task）；節點依前序編號預先配置 → 樹與 `seq` 逐位元相同
+    - `par`：`task` + 子樹 ≥ 65536 點時中位數選取也平行（Floyd–Rivest 概念）：固定 seed 隨機抽 4096 點，取 50% ± 2% 兩個 pivot →
+      每個 thread 掃一段做三分（< p_lo / 中間 / > p_hi）→ prefix sum 寫入暫存再拷回 → 中位數在中間段就只對那段（約 4%）做 `nth_element`，否則退回整段 `nth_element`
+    - `par` 的 perm 內部順序與 `seq` 不同（仍是合法中位數切分），但同一 mode 任何 thread 數建出的樹相同；kNN 結果與濾波 label 三種 mode 都相同（100 萬點四種濾波驗證過）
+    - pivot 間距：±1% 抽樣誤差（σ≈0.8%）下約 20% 會退回、±2% 約 1%、±3% 為 0 但中間段變大 → 預設 ±2%
+    - 建樹時間（合成資料，7–9 次中位數，ms）：
+
+      | n | seq | task T=8 | task T=24 | par T=8 | par T=24 |
+      |---|---|---|---|---|---|
+      | 20 萬 | 24.4 | 7.6 | 6.1 | 6.3 | 4.4 |
+      | 100 萬 | 150 | 42.5 | 27.0 | 27.8 | 14.0（10.3×） |
+      | 400 萬 | 778 | 173 | 120 | 166 | 73.4（10.6×） |
+
+      `task` 的上限來自頂層循序 `nth_element`（關鍵路徑約 2N）；`par` 把頂層的線性掃描也平行，關鍵路徑剩抽樣 + 中間段。樹的形狀不影響濾波時間（phase1 相同）
 

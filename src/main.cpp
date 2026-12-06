@@ -3,6 +3,7 @@
 // ./denoise --synthetic 20000  --filter dsor --config P5 --threads 2 --verify
 //   --stats      ：在 stderr 印出每個 thread 的 busy / 排程開銷 / barrier 等待，以及 thread 綁定設定
 //   --repeat R   ：濾波重跑 R 次（給 perf stat 用，讓濾波主導計數）；CSV 報最後一次
+//   --build M    ：建樹方式 seq | task | par（預設 par：task + 大節點平行中位數選取）
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
@@ -16,6 +17,7 @@ int main(int argc, char** argv) {
     int threads = omp_get_max_threads(), synthetic = 0, repeat = 1;
     double sample_ratio = 0.02;
     bool verify = false, header = false, stats = false;
+    std::string build_mode = "par";
     for (int a = 1; a < argc; ++a) {
         std::string k = argv[a];
         auto next = [&]() { return std::string(argv[++a]); };
@@ -30,15 +32,20 @@ int main(int argc, char** argv) {
         else if (k == "--header") header = true;
         else if (k == "--stats") stats = true;
         else if (k == "--repeat") repeat = std::max(1, std::stoi(next()));
+        else if (k == "--build") build_mode = next();
     }
     // ---- Person 1：讀資料 ----
     PointCloud pc = synthetic > 0 ? synthetic_cloud(synthetic) : load_bin(input);
     const int n = pc.size();
     auto filter = make_filter(filter_name, pc);
 
-    // ---- Person 2：建樹（循序，Amdahl 瓶頸）----
+    // ---- Person 2：建樹（OpenMP task + 大節點平行中位數選取，見 BuildMode）----
     double t = omp_get_wtime();
-    KDTree tree(pc, 16);   // leaf size 16
+    const BuildMode bm = build_mode == "seq" ? BuildMode::Sequential
+                       : build_mode == "task" ? BuildMode::Task : BuildMode::ParSelect;
+    if (build_mode != "seq" && build_mode != "task" && build_mode != "par")
+        throw std::runtime_error("unknown --build: " + build_mode);
+    KDTree tree(pc, 16, threads, bm);   // leaf size 16
     const double t_build = omp_get_wtime() - t;
 
     // ---- Person 2 + 3：分區、估計、分配 → 執行計畫 ----
