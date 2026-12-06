@@ -28,6 +28,7 @@ struct RunResult {
     std::vector<uint8_t> label;      // 依原始編號：1 保留、0 刪除
     std::vector<ThreadStat> stats;
     double t_phase1 = 0, t_phase2 = 0;
+    int threads_used = 0;            // runtime 實際給的 thread 數（可能少於要求的）
 };
 
 // ---------- 循序版本（正確答案的 C++ 基準）----------
@@ -92,11 +93,17 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
     #pragma omp parallel num_threads(threads)
     {
         const int tid = omp_get_thread_num();
+        const int nth = omp_get_num_threads();
+        #pragma omp single nowait
+        res.threads_used = nth;
         ThreadStat& st = res.stats[tid];
         std::vector<int> idx(k); std::vector<double> dist(k);
         const double loop0 = omp_get_wtime();
         if (use_assign) {
-            for (int c : plan.assignment[tid]) process_chunk(c, st, idx.data(), dist.data());
+            // 通常 nth == assignment.size()，每個 thread 只做自己那份；
+            // 若 runtime 給的 thread 比較少，用 stride 把多出來的分配表接手，避免漏點
+            for (int t = tid; t < (int)plan.assignment.size(); t += nth)
+                for (int c : plan.assignment[t]) process_chunk(c, st, idx.data(), dist.data());
         } else {
             #pragma omp for schedule(runtime) nowait
             for (int c = 0; c < num_chunks; ++c) process_chunk(c, st, idx.data(), dist.data());

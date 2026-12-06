@@ -44,7 +44,7 @@ class DROR : public Filter {
 public:
     DROR(const PointCloud& pc, double mul = 3, double az_deg = 0.4, int min_neighbour = 3,
          double min_r = 0, double max_r = 10)
-        : pc_(pc), mul_(mul), az_(az_deg * M_PI / 180.0), m_(min_neighbour), minr_(min_r), maxr_(max_r) {}
+        : pc_(pc), mul_(mul), az_(az_deg * 3.14159265358979323846 / 180.0), m_(min_neighbour), minr_(min_r), maxr_(max_r) {}
     int k() const override { return m_ + 1; }
     double compute(int, const double* d) const override { return d[m_]; }
     bool needs_global_stats() const override { return false; }

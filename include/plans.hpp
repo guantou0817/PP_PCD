@@ -29,7 +29,7 @@ inline ExecutionPlan make_plan(const std::string& config, const KDTree& tree, in
         plan.chunks = region_chunks();
         const auto model = config == "P4" ? CostModel::Count : CostModel::NodeVisit;
         const auto W = estimate_workload(tree, regions, model, f.k(), sample_ratio,
-                                         config == "P5" ? &cache : nullptr);
+                                         config == "P5" ? &cache : nullptr, 1, threads);
         plan.assignment = assign_regions(W, threads);
         if (config == "P5") plan.cache = &cache;
     } else {

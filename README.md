@@ -60,3 +60,12 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 - **P1**：用真正的 WADS 資料跑 `make_oracle.py`；寫 benchmark 腳本（warm-up 1 次 + 10 次取中位數）與畫圖。
 - **P2**：`KDTree::knn_count` 換成樹搜尋（含回溯剪枝），`COUNT` 時累加 `visits`；確認 `max_depth()` 與 leaf size。
 - **P3**：用大資料確認 busy time 與排程開銷合理；設定 `OMP_PROC_BIND=close OMP_PLACES=cores`；`perf stat` 量 cache miss。
+  - `./denoise ... --stats`：stderr 印每個 thread 的 busy / 排程開銷 / barrier 等待、綁定設定、`points_ok`
+  - `INPUT=frame.bin ./scripts/check_sched.sh`：各設定 × thread 數跑一遍，明細在 `sched_stats.log`
+  - `INPUT=frame.bin THREADS=8 ./scripts/perf_cache.sh`：perf stat 量 L1/LLC miss（用 `--repeat` 讓濾波主導計數）
+  - 兩支腳本都預設 `OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=false`
+  - P4/P5 若 runtime 給的 thread 比要求少，會用 stride 接手剩下的分配表（不會漏點），並在 stderr 警告
+  - `estimate_workload()`（P5 抽樣）已平行化：各區域獨立抽樣、RNG 種子 = seed + 區域編號，cache 以 prefix sum 預先分段 → 不同 thread 數結果相同
+  - `perf` 需要 `kernel.perf_event_paranoid ≤ 1`（實驗機預設是 4）
+  - 實驗機 i9-13900KF 是大小核（8P + 16E）：T > 8 時會用到 E-core，λ 與 busy 會受影響，報告要註明
+  - 需要 P2 的樹搜尋完成後才能跑大資料；暴力法替身只適合 ≤ 2 萬點

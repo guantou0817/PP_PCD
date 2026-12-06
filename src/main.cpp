@@ -1,6 +1,8 @@
 // ===== 執行檔：一種濾波 × 一種設定 → 一行 CSV（Person 1 的 benchmark 腳本呼叫它）=====
 // ./denoise --input frame.bin  --filter sor --config P3 --threads 8 [--out x.label] [--verify] [--header]
 // ./denoise --synthetic 20000  --filter dsor --config P5 --threads 2 --verify
+//   --stats      ：在 stderr 印出每個 thread 的 busy / 排程開銷 / barrier 等待，以及 thread 綁定設定
+//   --repeat R   ：濾波重跑 R 次（給 perf stat 用，讓濾波主導計數）；CSV 報最後一次
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
@@ -11,9 +13,9 @@
 
 int main(int argc, char** argv) {
     std::string input, filter_name = "sor", config = "P1", out;
-    int threads = omp_get_max_threads(), synthetic = 0;
+    int threads = omp_get_max_threads(), synthetic = 0, repeat = 1;
     double sample_ratio = 0.02;
-    bool verify = false, header = false;
+    bool verify = false, header = false, stats = false;
     for (int a = 1; a < argc; ++a) {
         std::string k = argv[a];
         auto next = [&]() { return std::string(argv[++a]); };
@@ -26,6 +28,8 @@ int main(int argc, char** argv) {
         else if (k == "--out") out = next();
         else if (k == "--verify") verify = true;
         else if (k == "--header") header = true;
+        else if (k == "--stats") stats = true;
+        else if (k == "--repeat") repeat = std::max(1, std::stoi(next()));
     }
     // ---- Person 1：讀資料 ----
     PointCloud pc = synthetic > 0 ? synthetic_cloud(synthetic) : load_bin(input);
@@ -44,16 +48,42 @@ int main(int argc, char** argv) {
     const double t_plan = omp_get_wtime() - t;
 
     // ---- Person 3：平行濾波 ----
-    RunResult r = parallel_denoise(*filter, tree, n, plan, threads);
+    RunResult r;
+    for (int rep = 0; rep < repeat; ++rep) r = parallel_denoise(*filter, tree, n, plan, threads);
 
     // ---- 指標 ----
+    const int T = r.threads_used > 0 ? r.threads_used : threads;   // 用實際 thread 數算平均
     double max_busy = 0, sum_busy = 0, sum_overhead = 0;
-    for (const auto& st : r.stats) {
+    for (int t = 0; t < T; ++t) {
+        const auto& st = r.stats[t];
         max_busy = std::max(max_busy, st.busy);
         sum_busy += st.busy;
         sum_overhead += st.loop - st.busy;
     }
-    const double lambda = sum_busy > 0 ? max_busy / (sum_busy / threads) : 1.0;
+    const double lambda = sum_busy > 0 ? max_busy / (sum_busy / T) : 1.0;
+
+    if (r.threads_used != threads)
+        std::fprintf(stderr, "WARNING: requested %d threads, runtime gave %d\n", threads, r.threads_used);
+    if (stats) {
+        // phase1 時間 = busy（處理點）+ 排程開銷（向 runtime 拿 chunk）+ barrier 等待（做完等別人）
+        static const char* bind_name[] = {"false", "true", "master", "close", "spread"};
+        const int b = (int)omp_get_proc_bind();
+        std::fprintf(stderr, "# %s %s T=%d n=%d  proc_bind=%s places=%d\n", filter->name().c_str(),
+                     config.c_str(), T, n, (b >= 0 && b <= 4) ? bind_name[b] : "?", omp_get_num_places());
+        std::fprintf(stderr, "#   tid       busy   overhead    barrier   points\n");
+        long pts = 0;
+        for (int t = 0; t < T; ++t) {
+            const auto& st = r.stats[t];
+            std::fprintf(stderr, "#   %3d %10.6f %10.6f %10.6f %8ld\n", t, st.busy, st.loop - st.busy,
+                         r.t_phase1 - st.loop, st.points);
+            pts += st.points;
+        }
+        std::fprintf(stderr, "#   phase1=%.6f  max_busy=%.6f  mean_busy=%.6f  lambda=%.4f  "
+                             "overhead/phase1=%.2f%%  points_ok=%s\n",
+                     r.t_phase1, max_busy, sum_busy / T, lambda,
+                     r.t_phase1 > 0 ? 100.0 * (sum_overhead / T) / r.t_phase1 : 0.0,
+                     pts == n ? "yes" : "NO");
+    }
     long mismatch = -1;
     if (verify) {
         auto ref = run_sequential(*filter, tree, n);
@@ -67,8 +97,8 @@ int main(int argc, char** argv) {
     long kept = 0; for (auto v : r.label) kept += v;
     if (header)
         std::printf("filter,config,threads,n,regions,t_build,t_plan,t_phase1,t_phase2,lambda,sched_overhead,kept,mismatch\n");
-    std::printf("%s,%s,%d,%d,%zu,%.6f,%.6f,%.6f,%.6f,%.4f,%.6f,%ld,%ld\n",
-                filter->name().c_str(), config.c_str(), threads, n, plan.chunks.size(),
-                t_build, t_plan, r.t_phase1, r.t_phase2, lambda, sum_overhead / threads, kept, mismatch);
+    std::printf("%s,%s,%d,%d,%d,%.6f,%.6f,%.6f,%.6f,%.4f,%.6f,%ld,%ld\n",
+                filter->name().c_str(), config.c_str(), threads, n, (int)plan.chunks.size(),
+                t_build, t_plan, r.t_phase1, r.t_phase2, lambda, sum_overhead / T, kept, mismatch);
     return mismatch > 0 ? 2 : 0;
 }
