@@ -22,12 +22,15 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 | `include/point_cloud.hpp` | P1 | `load_bin()` | .bin → `PointCloud`（去重複、保留原始順序） |
 | `include/filters.hpp` | P1 | `Filter::compute()` / `decide()` / `global_threshold()` | 單點 kNN 距離 → 值 → 0/1 |
 | `scripts/make_oracle.py`、`compare_labels.py` | P1 | — | WADS frame → 標準答案；逐點比對 |
+| `scripts/reference.py`、`verify.py` | P1 | — | 不需參考 repo 的標準答案；逐點比對 + 邊界 margin + 雪點 precision/recall |
+| `scripts/bench.py` | P1 | 呼叫 `denoise` | seq + P1–P5 × filters × threads × frames，warm-up 1 + 10 次 → 原始 CSV |
+| `scripts/analyze.py` | P1 | 讀 CSV | 中位數、S_T、E_T、λ、排程開銷、前處理占比、圖表 |
+| `scripts/gen_synthetic.py` | P1 | — | 類 LiDAR 合成掃描（含雪點與 WADS 格式 label） |
 | `include/kdtree.hpp` | P2 | `KDTree(pc)`、`knn()`、`knn_count<COUNT>()`、`perm()`、`subtree_ranges(d)` | 點雲 → 樹；點 → kNN；樹 → KD 順序與子樹 |
 | `include/regions.hpp` | P2 | `partition_regions()`、`estimate_workload()`、`assign_regions()` | 樹 → 區域 → W_j → 各 thread 的區域清單 |
 | `include/executor.hpp` | P3 | `parallel_denoise()`、`run_sequential()` | Filter + 搜尋 + 計畫 → label 陣列與 thread 統計 |
 | `include/plans.hpp` | P3 | `make_plan()` | "P1".."P5" → `ExecutionPlan` |
 | `src/main.cpp` | P3 | CLI | 參數 → 一行 CSV |
-| benchmark / 分析腳本 | P1 | 讀 CSV | 中位數、S_T、E_T、λ、圖表 |
 
 ## 資料流
 ```
@@ -56,8 +59,33 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 6. **抽樣點的 kNN 存在 `SampleCache`**：濾波時直接讀快取，但仍照常算統計與判斷。
 7. CSV 欄位：`filter,config,threads,n,regions,t_build,t_plan,t_phase1,t_phase2,lambda,sched_overhead,kept,mismatch`
 
+## Person 1：benchmark 與驗證流程
+
+```bash
+# 0. 循序基準：--config seq = 1 thread、循序建樹、run_sequential()（speedup 的分母 τ_seq）
+./build/denoise --input frame.bin --filter sor --config seq --header
+
+# 1. 跑實驗（只用標準函式庫，工作站可直接跑；可中斷後重跑，已完成的組合會跳過）
+#    課程工作站：run 最多 6 個 thread，要用 --launcher
+python3 scripts/bench.py --frames "data/wads/*.bin" --threads 1 2 4 6     --launcher "run -c {T} --" --verify --dump-labels out/labels --out results/raw.csv
+
+# 2. 逐點比對 Python 標準答案（需要 numpy/scipy；工作站沒有，就把 out/labels 抓回自己電腦跑）
+python scripts/verify.py --frames "data/wads/*.bin" --labels-dir out/labels --wads-labels
+
+# 3. 表格與圖
+python scripts/analyze.py results/raw.csv --outdir results/
+```
+
+- 標準答案：`scripts/reference.py` 不需要 clone 參考 repo；`--check-repo <路徑>` 可再逐點確認與原始函式相同。
+  `make_oracle.py` 仍可用，兩者輸出相同。
+- **DROR/DSOR 的 range 用 float32 算**（`range_xy_f32` / `range_xyz_f32`）：參考程式是 `np.linalg.norm(float32)`，
+  用 double 算的話，剛好落在門檻上的點會判斷不同。CMake 加了 `-ffp-contract=off`，避免 FMA 改變捨入。
+- `load_bin` 去重時把 -0.0 視為 0.0（np.unique 以數值比較）。
+- `verify.py` 把「相對 margin < 1e-9」的不一致標成 `BOUNDARY`（浮點加總順序造成），其餘才是 `FAIL`。
+- 課程工作站：在登入節點用 `-march=native` 編譯會在計算節點 Illegal instruction（CPU 不同），目前 CMake 沒加，不要加。
+
 ## 各自的 TODO
-- **P1**：用真正的 WADS 資料跑 `make_oracle.py`；寫 benchmark 腳本（warm-up 1 次 + 10 次取中位數）與畫圖。
+- **P1**：~~benchmark 腳本與畫圖~~（`bench.py` / `analyze.py`）；取得 WADS 放上工作站，跑標準答案與完整實驗。
 - **P2**：`KDTree::knn_count` 換成樹搜尋（含回溯剪枝），`COUNT` 時累加 `visits`；確認 `max_depth()` 與 leaf size。
 - **P3**：用大資料確認 busy time 與排程開銷合理；設定 `OMP_PROC_BIND=close OMP_PLACES=cores`；`perf stat` 量 cache miss。
   - `./denoise ... --stats`：stderr 印每個 thread 的 busy / 排程開銷 / barrier 等待、綁定設定、`points_ok`

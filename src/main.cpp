@@ -4,6 +4,8 @@
 //   --stats      ：在 stderr 印出每個 thread 的 busy / 排程開銷 / barrier 等待，以及 thread 綁定設定
 //   --repeat R   ：濾波重跑 R 次（給 perf stat 用，讓濾波主導計數）；CSV 報最後一次
 //   --build M    ：建樹方式 seq | task | par（預設 par：task + 大節點平行中位數選取）
+//   --config seq ：循序基準 τ_seq（speedup 的分母）：1 thread、循序建樹、run_sequential()，
+//                  CSV 的 t_phase1 = 整個濾波時間，t_plan = t_phase2 = 0，lambda = 1
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
@@ -34,6 +36,9 @@ int main(int argc, char** argv) {
         else if (k == "--repeat") repeat = std::max(1, std::stoi(next()));
         else if (k == "--build") build_mode = next();
     }
+    const bool seq = config == "seq";
+    if (seq) { threads = 1; build_mode = "seq"; }
+
     // ---- Person 1：讀資料 ----
     PointCloud pc = synthetic > 0 ? synthetic_cloud(synthetic) : load_bin(input);
     const int n = pc.size();
@@ -50,13 +55,30 @@ int main(int argc, char** argv) {
 
     // ---- Person 2 + 3：分區、估計、分配 → 執行計畫 ----
     SampleCache cache;
-    t = omp_get_wtime();
-    ExecutionPlan plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache);
-    const double t_plan = omp_get_wtime() - t;
+    ExecutionPlan plan;
+    double t_plan = 0;
+    if (!seq) {
+        t = omp_get_wtime();
+        plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache);
+        t_plan = omp_get_wtime() - t;
+    }
 
-    // ---- Person 3：平行濾波 ----
+    // ---- Person 3：平行濾波（seq：Person 1 的循序基準）----
     RunResult r;
-    for (int rep = 0; rep < repeat; ++rep) r = parallel_denoise(*filter, tree, n, plan, threads);
+    for (int rep = 0; rep < repeat; ++rep) {
+        if (seq) {
+            r = RunResult{};
+            const double t0 = omp_get_wtime();
+            r.label = run_sequential(*filter, tree, n);
+            r.t_phase1 = omp_get_wtime() - t0;
+            r.threads_used = 1;
+            r.stats.resize(1);
+            r.stats[0].busy = r.stats[0].loop = r.t_phase1;
+            r.stats[0].points = n;
+        } else {
+            r = parallel_denoise(*filter, tree, n, plan, threads);
+        }
+    }
 
     // ---- 指標 ----
     const int T = r.threads_used > 0 ? r.threads_used : threads;   // 用實際 thread 數算平均

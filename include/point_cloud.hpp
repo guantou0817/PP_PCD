@@ -33,7 +33,9 @@ inline PointCloud load_bin(const std::string& path) {
     std::unordered_set<Key, Hash> seen;
     PointCloud pc;
     for (size_t i = 0; i + 3 < raw.size(); i += 4) {
-        Key k; std::memcpy(k.v, &raw[i], 16);
+        float row[4] = {raw[i], raw[i + 1], raw[i + 2], raw[i + 3]};
+        for (float& v : row) if (v == 0.0f) v = 0.0f;   // -0.0 視為 0.0（np.unique 以數值比較）
+        Key k; std::memcpy(k.v, row, 16);
         if (!seen.insert(k).second) continue;          // 重複點跳過
         pc.x.push_back(raw[i]); pc.y.push_back(raw[i + 1]); pc.z.push_back(raw[i + 2]);
     }

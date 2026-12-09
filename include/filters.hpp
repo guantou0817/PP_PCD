@@ -9,6 +9,16 @@
 #include <string>
 #include "neighbor_search.hpp"
 
+// 與 numpy 的 np.linalg.norm(float32 陣列, axis=1) 逐位元相同：float 相加 (x²+y²)+z² 再 sqrtf
+inline float range_xy_f32(const PointCloud& pc, int i) {
+    const float x = pc.x[i], y = pc.y[i];
+    return std::sqrt(x * x + y * y);
+}
+inline float range_xyz_f32(const PointCloud& pc, int i) {
+    const float x = pc.x[i], y = pc.y[i], z = pc.z[i];
+    return std::sqrt(x * x + y * y + z * z);
+}
+
 class Filter {
 public:
     virtual ~Filter() = default;
@@ -49,11 +59,14 @@ public:
     double compute(int, const double* d) const override { return d[m_]; }
     bool needs_global_stats() const override { return false; }
     uint8_t decide(int i, double v, double) const override {
-        double range = std::sqrt((double)pc_.x[i] * pc_.x[i] + (double)pc_.y[i] * pc_.y[i]);  // 只算 xy
-        double r = mul_ * range * az_;
-        if (minr_ > 0 && r < minr_) r = minr_;
-        if (maxr_ < 100 && r > maxr_) r = maxr_;
-        return v < r;
+        // 參考程式的 range 是 np.linalg.norm(float32)，半徑整條都在 float32 算；
+        // 這裡刻意用 float 模擬同樣的捨入，才能在門檻邊界的點也逐點一致（需 -ffp-contract=off）
+        const float range = range_xy_f32(pc_, i);                                       // 只算 xy
+        float r = (float)mul_ * range;
+        r = r * (float)az_;
+        if (minr_ > 0 && r < (float)minr_) r = (float)minr_;
+        if (maxr_ < 100 && r > (float)maxr_) r = (float)maxr_;
+        return v < (double)r;
     }
     std::string name() const override { return "dror"; }
 private:
@@ -92,8 +105,7 @@ public:
     DSOR(const PointCloud& pc, int num_neighbour = 3, double std_mul = 0.01, double range_mul = 0.05)
         : StatFilterBase(num_neighbour, std_mul), pc_(pc), rm_(range_mul) {}
     uint8_t decide(int i, double v, double thr) const override {
-        double range = std::sqrt((double)pc_.x[i] * pc_.x[i] + (double)pc_.y[i] * pc_.y[i] +
-                                 (double)pc_.z[i] * pc_.z[i]);               // 3D
+        const double range = range_xyz_f32(pc_, i);   // 3D，float32（同參考程式）
         return v < thr * rm_ * range;
     }
     std::string name() const override { return "dsor"; }
