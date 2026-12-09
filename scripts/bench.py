@@ -34,11 +34,21 @@ CSV_COLS = ["filter", "config", "threads", "n", "regions", "t_build", "t_plan", 
 OUT_COLS = ["frame", "rep"] + CSV_COLS + ["threads_req", "wall"]
 
 
-def run_denoise(cmd, env):
-    t0 = time.time()
-    p = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    wall = time.time() - t0
-    lines = [l for l in p.stdout.splitlines() if l and not l.startswith("filter,") and l.count(",") == len(CSV_COLS) - 1]
+TRANSIENT = ("sbatch: error", "srun: error", "Socket timed out", "Unable to contact slurm")
+
+
+def run_denoise(cmd, env, retries=3):
+    for attempt in range(retries + 1):
+        t0 = time.time()
+        p = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        wall = time.time() - t0
+        lines = [l for l in p.stdout.splitlines() if l and not l.startswith("filter,") and l.count(",") == len(CSV_COLS) - 1]
+        # 排程系統（run/Slurm）暫時性錯誤：等一下再試，不算程式失敗
+        if not lines and attempt < retries and any(t in p.stderr for t in TRANSIENT):
+            print(f"   ! scheduler error, retry {attempt + 1}/{retries}: {p.stderr.strip().splitlines()[-1]}", flush=True)
+            time.sleep(5 * (attempt + 1))
+            continue
+        break
     if p.returncode not in (0, 2) or not lines:   # 2 = --verify 發現 mismatch，仍記錄
         raise RuntimeError(f"denoise failed (exit {p.returncode}): {' '.join(cmd)}\n"
                            f"stdout: {p.stdout[-1500:]}\nstderr: {p.stderr[-1500:]}")
