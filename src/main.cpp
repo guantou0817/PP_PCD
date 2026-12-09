@@ -1,9 +1,9 @@
-// ===== åŸ·è¡Œæª”ï¼šä¸€ç¨®æ¿¾æ³¢ Ã— ä¸€ç¨®è¨­å®š â†’ ä¸€è¡Œ CSVï¼ˆPerson 1 çš„ benchmark è…³æœ¬å‘¼å«å®ƒï¼‰=====
+// ===== ??·è??æª?ï¼?ä¸?ç¨®æ¿¾æ³? ?? ä¸?ç¨®è¨­å®? ??? ä¸?è¡? CSVï¼?Person 1 ??? benchmark ??³æ?¬å?¼å?«å??ï¼?=====
 // ./denoise --input frame.bin  --filter sor --config P3 --threads 8 [--out x.label] [--verify] [--header]
 // ./denoise --synthetic 20000  --filter dsor --config P5 --threads 2 --verify
-//   --stats      ï¼šåœ¨ stderr å°å‡ºæ¯å€‹ thread çš„ busy / æ’ç¨‹é–‹éŠ· / barrier ç­‰å¾…ï¼Œä»¥åŠ thread ç¶å®šè¨­å®š
-//   --repeat R   ï¼šæ¿¾æ³¢é‡è·‘ R æ¬¡ï¼ˆçµ¦ perf stat ç”¨ï¼Œè®“æ¿¾æ³¢ä¸»å°è¨ˆæ•¸ï¼‰ï¼›CSV å ±æœ€å¾Œä¸€æ¬¡
-//   --build M    ï¼šå»ºæ¨¹æ–¹å¼ seq | task | parï¼ˆé è¨­ parï¼štask + å¤§ç¯€é»å¹³è¡Œä¸­ä½æ•¸é¸å–ï¼‰
+//   --stats      ï¼???? stderr ??°å?ºæ????? thread ??? busy / ???ç¨??????? / barrier ç­?å¾?ï¼?ä»¥å?? thread ç¶?å®?è¨­å??
+//   --repeat R   ï¼?æ¿¾æ³¢???è·? R æ¬¡ï??çµ? perf stat ??¨ï??è®?æ¿¾æ³¢ä¸»å??è¨???¸ï??ï¼?CSV ??±æ??å¾?ä¸?æ¬?
+//   --build M    ï¼?å»ºæ¨¹??¹å?? seq | task | parï¼????è¨? parï¼?task + å¤§ç??é»?å¹³è??ä¸­ä????¸é?¸å??ï¼?
 #include <omp.h>
 #include <algorithm>
 #include <cstdio>
@@ -13,7 +13,7 @@
 #include "plans.hpp"
 
 int main(int argc, char** argv) {
-    std::string input, filter_name = "sor", config = "P1", out;
+    std::string input, filter_name = "sor", config = "P1", out, region_csv;
     int threads = omp_get_max_threads(), synthetic = 0, repeat = 1;
     double sample_ratio = 0.02;
     bool verify = false, header = false, stats = false;
@@ -28,18 +28,19 @@ int main(int argc, char** argv) {
         else if (k == "--threads") threads = std::stoi(next());
         else if (k == "--sample") sample_ratio = std::stod(next());
         else if (k == "--out") out = next();
+        else if (k == "--region-csv") region_csv = next();
         else if (k == "--verify") verify = true;
         else if (k == "--header") header = true;
         else if (k == "--stats") stats = true;
         else if (k == "--repeat") repeat = std::max(1, std::stoi(next()));
         else if (k == "--build") build_mode = next();
     }
-    // ---- Person 1ï¼šè®€è³‡æ–™ ----
+    // ---- Person 1ï¼?è®?è³???? ----
     PointCloud pc = synthetic > 0 ? synthetic_cloud(synthetic) : load_bin(input);
     const int n = pc.size();
     auto filter = make_filter(filter_name, pc);
 
-    // ---- Person 2ï¼šå»ºæ¨¹ï¼ˆOpenMP task + å¤§ç¯€é»å¹³è¡Œä¸­ä½æ•¸é¸å–ï¼Œè¦‹ BuildModeï¼‰----
+    // ---- Person 2ï¼?å»ºæ¨¹ï¼?OpenMP task + å¤§ç??é»?å¹³è??ä¸­ä????¸é?¸å??ï¼?è¦? BuildModeï¼?----
     double t = omp_get_wtime();
     const BuildMode bm = build_mode == "seq" ? BuildMode::Sequential
                        : build_mode == "task" ? BuildMode::Task : BuildMode::ParSelect;
@@ -48,18 +49,18 @@ int main(int argc, char** argv) {
     KDTree tree(pc, 16, threads, bm);   // leaf size 16
     const double t_build = omp_get_wtime() - t;
 
-    // ---- Person 2 + 3ï¼šåˆ†å€ã€ä¼°è¨ˆã€åˆ†é… â†’ åŸ·è¡Œè¨ˆç•« ----
+    // ---- Person 2 + 3ï¼??????????ä¼°è??????????? ??? ??·è??è¨???? ----
     SampleCache cache;
     t = omp_get_wtime();
     ExecutionPlan plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache);
     const double t_plan = omp_get_wtime() - t;
 
-    // ---- Person 3ï¼šå¹³è¡Œæ¿¾æ³¢ ----
+    // ---- Person 3ï¼?å¹³è??æ¿¾æ³¢ ----
     RunResult r;
     for (int rep = 0; rep < repeat; ++rep) r = parallel_denoise(*filter, tree, n, plan, threads);
 
-    // ---- æŒ‡æ¨™ ----
-    const int T = r.threads_used > 0 ? r.threads_used : threads;   // ç”¨å¯¦éš› thread æ•¸ç®—å¹³å‡
+    // ---- ???æ¨? ----
+    const int T = r.threads_used > 0 ? r.threads_used : threads;   // ??¨å¯¦??? thread ??¸ç??å¹³å??
     double max_busy = 0, sum_busy = 0, sum_overhead = 0;
     for (int t = 0; t < T; ++t) {
         const auto& st = r.stats[t];
@@ -72,7 +73,7 @@ int main(int argc, char** argv) {
     if (r.threads_used != threads)
         std::fprintf(stderr, "WARNING: requested %d threads, runtime gave %d\n", threads, r.threads_used);
     if (stats) {
-        // phase1 æ™‚é–“ = busyï¼ˆè™•ç†é»ï¼‰+ æ’ç¨‹é–‹éŠ·ï¼ˆå‘ runtime æ‹¿ chunkï¼‰+ barrier ç­‰å¾…ï¼ˆåšå®Œç­‰åˆ¥äººï¼‰
+        // phase1 ?????? = busyï¼???????é»?ï¼?+ ???ç¨??????·ï????? runtime ??? chunkï¼?+ barrier ç­?å¾?ï¼????å®?ç­???¥äººï¼?
         static const char* bind_name[] = {"false", "true", "master", "close", "spread"};
         const int b = (int)omp_get_proc_bind();
         std::fprintf(stderr, "# %s %s T=%d n=%d  proc_bind=%s places=%d\n", filter->name().c_str(),
@@ -101,6 +102,32 @@ int main(int argc, char** argv) {
         std::ofstream f(out, std::ios::binary);
         f.write(reinterpret_cast<const char*>(r.label.data()), n);
     }
+
+    if (!region_csv.empty()) {
+        std::ofstream csv(region_csv);
+        if (!csv) {
+            throw std::runtime_error("cannot open region CSV: " + region_csv);
+        }
+
+        csv << "filter,config,threads,region_id,region_points,"
+            "workload,execution_time_ms,assigned_thread\n";
+
+        for (size_t j = 0; j < plan.chunks.size(); ++j) {
+            const int points = plan.chunks[j].second - plan.chunks[j].first;
+            const double workload =
+                j < plan.workload.size() ? plan.workload[j] : 0.0;
+
+            csv << filter->name() << ','
+                << config << ','
+                << T << ','
+                << j << ','
+                << points << ','
+                << workload << ','
+                << r.chunk_times[j] * 1000.0 << ','
+                << r.chunk_threads[j] << '\n';
+        }
+    }
+
     long kept = 0; for (auto v : r.label) kept += v;
     if (header)
         std::printf("filter,config,threads,n,regions,t_build,t_plan,t_phase1,t_phase2,lambda,sched_overhead,kept,mismatch\n");
