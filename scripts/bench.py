@@ -108,6 +108,8 @@ def main():
     ap.add_argument("--extra", default="", help="額外傳給 denoise 的參數，例如 \"--build seq\"")
     ap.add_argument("--verify", action="store_true")
     ap.add_argument("--dump-labels", metavar="DIR")
+    ap.add_argument("--dump-only", nargs="+", metavar="CONFIG[:T]",
+                    help="只存這些組合的 label，例如 seq P5:8（大點雲時省空間）；預設全部都存")
     ap.add_argument("--no-bind", action="store_true")
     ap.add_argument("--out", default="results/raw.csv")
     a = ap.parse_args()
@@ -146,7 +148,8 @@ def main():
             if a.verify:
                 base.append("--verify")
             env["OMP_NUM_THREADS"] = str(t)
-            if a.dump_labels:
+            want_dump = a.dump_labels and (not a.dump_only or c in a.dump_only or f"{c}:{t}" in a.dump_only)
+            if want_dump:
                 stem = os.path.splitext(name)[0]
                 run_denoise(base + ["--out", os.path.join(a.dump_labels, f"{stem}_{f}_{c}_T{t}.label")], env)
             times = []
