@@ -3,8 +3,9 @@
 對每個 frame × filter × config × threads 執行 ./build/denoise：1 次 warm-up + 10 次重複（proposal §4.4），
 每次都是獨立的 process（每次都重新讀檔、建樹、規劃），原始結果逐行寫進 CSV，之後用 analyze.py 取中位數。
 
-  # 課程工作站（run 最多 6 個 thread）
-  python3 scripts/bench.py --frames "data/wads/*.bin" --threads 1 2 4 6 \
+  # 課程工作站（本組統一最多 8 個 thread）：建議改用 scripts/run_on_workstation.sh，
+  # 它每個 frame × filter 只申請一次資源；直接用 --launcher 則每次執行都要排程（約 3 秒/次）
+  python3 scripts/bench.py --frames "data/wads/*.bin" --threads 1 2 4 6 8 \
       --launcher "run -c {T} --" --out results/raw.csv
   # 一般機器
   python3 scripts/bench.py --frames "data/*.bin" --threads 1 2 4 8 16 --out results/raw.csv
@@ -22,6 +23,7 @@ import csv
 import glob
 import io
 import os
+import platform
 import shlex
 import subprocess
 import sys
@@ -31,7 +33,7 @@ CONFIGS = ["seq", "P1", "P2", "P2g", "P3", "P4", "P5"]
 FILTERS = ["ror", "sor", "dror", "dsor"]
 CSV_COLS = ["filter", "config", "threads", "n", "regions", "t_build", "t_plan", "t_phase1", "t_phase2",
             "lambda", "sched_overhead", "kept", "mismatch"]
-OUT_COLS = ["frame", "rep"] + CSV_COLS + ["threads_req", "wall"]
+OUT_COLS = ["frame", "rep"] + CSV_COLS + ["threads_req", "wall", "load1", "host"]
 
 
 TRANSIENT = ("sbatch: error", "srun: error", "Socket timed out", "Unable to contact slurm")
@@ -56,6 +58,16 @@ def run_denoise(cmd, env, retries=3):
     if "WARNING: requested" in p.stderr:
         print("   ! " + p.stderr.strip().splitlines()[0], flush=True)
     return row, wall
+
+
+def node_state():
+    """執行當下的 1 分鐘平均負載與主機名（共用節點上用來判斷有沒有被別人干擾）。"""
+    try:
+        with open("/proc/loadavg") as fh:
+            load1 = fh.read().split()[0]
+    except OSError:
+        load1 = ""
+    return load1, platform.node()
 
 
 def done_counts(path):
@@ -89,7 +101,7 @@ def main():
     ap.add_argument("--frames", nargs="+", required=True, help=".bin 檔或 glob（要加引號）")
     ap.add_argument("--filters", nargs="+", default=FILTERS, choices=FILTERS)
     ap.add_argument("--configs", nargs="+", default=CONFIGS)
-    ap.add_argument("--threads", nargs="+", type=int, default=[1, 2, 4, 6])
+    ap.add_argument("--threads", nargs="+", type=int, default=[1, 2, 4, 6, 8])
     ap.add_argument("--repeat", type=int, default=10)
     ap.add_argument("--warmup", type=int, default=1)
     ap.add_argument("--launcher", default="", help='例如 "run -c {T} --"，{T} 換成 thread 數')
@@ -140,7 +152,8 @@ def main():
             times = []
             for rep in range(-a.warmup, a.repeat):
                 row, wall = run_denoise(base, env)
-                row.update(frame=name, rep=max(rep, -1), threads_req=t, wall=f"{wall:.4f}")
+                load1, host = node_state()
+                row.update(frame=name, rep=max(rep, -1), threads_req=t, wall=f"{wall:.4f}", load1=load1, host=host)
                 w.writerow(row)
                 if rep >= 0:
                     times.append(sum(float(row[k]) for k in ("t_build", "t_plan", "t_phase1", "t_phase2")))
