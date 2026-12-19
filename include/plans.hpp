@@ -7,9 +7,10 @@
 #include <iostream>
 
 inline ExecutionPlan make_plan(const std::string& config, const KDTree& tree, int n, int threads,
-                               const Filter& f, double sample_ratio, SampleCache& cache) {
+                               const Filter& f, double sample_ratio, SampleCache& cache,
+                               int regions_per_thread = 16) {
     ExecutionPlan plan;
-    const auto regions = partition_regions(tree, threads);       // P2 用它決定 chunk 大小
+    const auto regions = partition_regions(tree, threads, regions_per_thread);       // P2 用它決定 chunk 大小
     const int M = (int)regions.size();
     auto region_chunks = [&] {
         std::vector<Chunk> c; for (auto& r : regions) c.emplace_back(r.begin, r.end); return c;

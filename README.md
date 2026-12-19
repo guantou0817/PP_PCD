@@ -117,3 +117,22 @@ python scripts/analyze.py results/raw.csv --outdir results/
 
       `task` 的上限來自頂層循序 `nth_element`（關鍵路徑約 2N）；`par` 把頂層的線性掃描也平行，關鍵路徑剩抽樣 + 中間段。樹的形狀不影響濾波時間（phase1 相同）
 
+  - 敏感度實驗（本地 i9 只用 P 核 `taskset -c 0-15`、T=8、WADS 序列 11/15/30 各 5 個 frame × 4 濾波，結果在 `results/sensitivity/`）
+    - 區域數：`--regions-per-thread R`（M = 不小於 R×T 的 2 的次方，預設 16）。P3 的 λ 從 R=1 的 1.156 → R=16 的 1.024 → R=128 的 1.002；
+      總時間 R=1→16 少 7%，R>16 只再快 0.4%，排程開銷最多 8 µs（< 0.1%）→ 16T 在轉折點。P4/P5 任何 M 下 λ 都 ≥ 1.05
+    - P5 抽樣比例 `--sample`（0.5%–20%）：λ 都約 1.07、總時間不變（抽樣點的 kNN 會被快取重用，只是把工作從 phase1 搬到 plan）
+      → P5 的不平衡不是估計誤差造成的，是事先分配本身的限制
+  - WADS 實測 cache miss（`results/perf_wads/`，序列 11、T=8、P 核；1.85M 點用 `merge_frames.py --counts 16` 產生，和 `results/scal_wads11` 同一個點雲）
+
+    | 點數 | 設定 | cycles | IPC | L1 miss% | LLC misses |
+    |---|---|---|---|---|---|
+    | 116k | P2 | 13.8 G | 2.49 | 4.66 | 34.9 K |
+    | 116k | P3 | 12.5 G | 2.75 | 1.65 | 41.5 K |
+    | 1.85M | P2 | 48.8 G | 1.86 | 11.04 | 15.3 M |
+    | 1.85M | P3 | 38.5 G | 2.35 | 6.38 | 7.6 M |
+
+    116k 點時整個點雲和樹都在 LLC 內，LLC miss 都很少，KD 順序的好處只在 L1（4.7% → 1.7%）；
+    1.85M 點時資料超出快取，P2（原始順序切小塊、dynamic 打散給各 thread）的 LLC miss 是 P3 的 2 倍、cycles 多 27% → 點數越大 P2 掉越多、P3 不受影響。
+    計數包含讀檔與建樹（各設定相同），差異來自濾波階段
+  - 本地 i9（只用 P 核）同一份 WADS 資料的完整 benchmark：`results/local_wads/`（序列 11/15/30 各 5 個 frame、T=1/2/4/6/8），
+    可和工作站 `results/round1_t8_wads11/` 對照（序列 11 是同樣 5 個 frame）
