@@ -12,9 +12,10 @@
 #include <omp.h>
 
 // partition_regions()：KD-tree → Regions（深度 d 的子樹，共 M = 2^d 個）
-inline std::vector<Region> partition_regions(const KDTree& tree, int threads) {
+// M = 不小於 per_thread × threads 的 2 的次方（預設 16T；敏感度實驗用 --regions-per-thread 調整）
+inline std::vector<Region> partition_regions(const KDTree& tree, int threads, int per_thread = 16) {
     int d = 0;
-    while ((1 << d) < 16 * threads) ++d;
+    while ((1 << d) < per_thread * threads) ++d;
     d = std::min(d, tree.max_depth());
     return tree.subtree_ranges(d);
 }

@@ -4,6 +4,8 @@
 //   --stats      ：在 stderr 印出每個 thread 的 busy / 排程開銷 / barrier 等待，以及 thread 綁定設定
 //   --repeat R   ：濾波重跑 R 次（給 perf stat 用，讓濾波主導計數）；CSV 報最後一次
 //   --build M    ：建樹方式 seq | task | par（預設 par：task + 大節點平行中位數選取）
+//   --regions-per-thread R：區域數 M = 不小於 R×T 的 2 的次方（預設 16；P2–P5 的工作顆粒大小）
+//   --sample r   ：P5 每個區域的抽樣比例（預設 0.02，每區至少 32 點）
 //   --config seq ：循序基準 τ_seq（speedup 的分母）：1 thread、循序建樹、run_sequential()，
 //                  CSV 的 t_phase1 = 整個濾波時間，t_plan = t_phase2 = 0，lambda = 1
 #include <omp.h>
@@ -18,6 +20,7 @@ int main(int argc, char** argv) {
     std::string input, filter_name = "sor", config = "P1", out;
     int threads = omp_get_max_threads(), synthetic = 0, repeat = 1;
     double sample_ratio = 0.02;
+    int regions_per_thread = 16;   // 區域數 M ≈ regions_per_thread × T（取 2 的次方）
     bool verify = false, header = false, stats = false;
     std::string build_mode = "par";
     for (int a = 1; a < argc; ++a) {
@@ -29,6 +32,7 @@ int main(int argc, char** argv) {
         else if (k == "--config") config = next();
         else if (k == "--threads") threads = std::stoi(next());
         else if (k == "--sample") sample_ratio = std::stod(next());
+        else if (k == "--regions-per-thread") regions_per_thread = std::max(1, std::stoi(next()));
         else if (k == "--out") out = next();
         else if (k == "--verify") verify = true;
         else if (k == "--header") header = true;
@@ -59,7 +63,7 @@ int main(int argc, char** argv) {
     double t_plan = 0;
     if (!seq) {
         t = omp_get_wtime();
-        plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache);
+        plan = make_plan(config, tree, n, threads, *filter, sample_ratio, cache, regions_per_thread);
         t_plan = omp_get_wtime() - t;
     }
 
