@@ -1,72 +1,85 @@
 #pragma once
-// ===================== Person 3ï¼???±è¨­å®????ç¨±ç????? ExecutionPlan =====================
-#include <stdexcept>
-#include <string>
-#include "executor.hpp"
+
+#include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <iostream>
+#include <string>
+#include <vector>
 
-inline ExecutionPlan make_plan(const std::string& config, const KDTree& tree, int n, int threads,
-                               const Filter& f, double sample_ratio, SampleCache& cache) {
+#include "executor.hpp"
+#include "regions.hpp"
+#include "workload.hpp"
+
+inline ExecutionPlan make_plan(
+    const std::string& config,
+    const KDTree& tree,
+    int n,
+    int threads,
+    const Filter& f,
+    double sample_ratio,
+    SampleCache& cache,
+    int regions_per_thread = 16,
+    bool enable_cache = true
+) {
     ExecutionPlan plan;
-    const auto regions = partition_regions(tree, threads);       // P2 ??¨å??æ±ºå?? chunk å¤§å??
-    const int M = (int)regions.size();
-    auto region_chunks = [&] {
-        std::vector<Chunk> c; for (auto& r : regions) c.emplace_back(r.begin, r.end); return c;
-    };
-    if (config == "P1") {
-        plan.perm = identity_perm(n);
-        plan.chunks = equal_chunks(n, threads);
-        plan.schedule = omp_sched_static;
-    } else if (config == "P2" || config == "P2g") {
-        plan.perm = identity_perm(n);
-        plan.chunks = equal_chunks(n, M);                  // ??? P3 ??¸å????? chunk ??¸è??å¤§å??
-        plan.schedule = config == "P2" ? omp_sched_dynamic : omp_sched_guided;
-    } else if (config == "P3") {
-        plan.perm = tree.perm();
-        plan.chunks = region_chunks();
-        plan.schedule = omp_sched_dynamic;
-    } else if (config == "P4" || config == "P5") {
-        plan.perm = tree.perm();
-        plan.chunks = region_chunks();
-        const auto model = config == "P4" ? CostModel::Count : CostModel::NodeVisit;
 
-        using Clock = std::chrono::steady_clock;
+    const auto t0 = std::chrono::high_resolution_clock::now();
 
-        auto t0 = Clock::now();
+    // Partition the KD-tree into regions.
+    const auto regions = partition_regions(
+        tree, threads, regions_per_thread
+    );
 
-        const auto W = estimate_workload(
-            tree, regions, model, f.k(), sample_ratio,
-            config == "P5" ? &cache : nullptr,
-            1, threads
-        );
+    const auto t1 = std::chrono::high_resolution_clock::now();
 
-        auto t1 = Clock::now();
+    // Estimate workload for each region.
+    const auto model =
+        config == "P4" ? CostModel::Count : CostModel::NodeVisit;
 
-        plan.workload = W;
+    const auto W = estimate_workload(
+        tree,
+        regions,
+        model,
+        f.k(),
+        sample_ratio,
+        (config == "P5" && enable_cache) ? &cache : nullptr,
+        1,
+        threads
+    );
 
-        plan.assignment = assign_regions(W, threads);
+    const auto t2 = std::chrono::high_resolution_clock::now();
 
-        auto t2 = Clock::now();
+    // Assign regions to threads using LPT scheduling.
+    plan.regions = assign_regions(regions, W, threads);
 
-        if (config == "P5") {
-            plan.cache = &cache;
+    const auto t3 = std::chrono::high_resolution_clock::now();
 
-            const double estimate_ms =
-                std::chrono::duration<double, std::milli>(t1 - t0).count();
+    plan.t_estimate =
+        std::chrono::duration<double, std::milli>(t2 - t1).count();
 
-            const double assign_ms =
-                std::chrono::duration<double, std::milli>(t2 - t1).count();
+    plan.t_assignment =
+        std::chrono::duration<double, std::milli>(t3 - t2).count();
 
-            std::cerr << "[P5 Profiling]"
-                      << " estimate_workload = " << estimate_ms << " ms"
-                      << ", assign_regions = " << assign_ms << " ms"
-                      << ", cached_points = " << cache.dist.size() / cache.k
-                      << ", cached_distances = " << cache.dist.size()
-                      << '\n';
-        }
-    } else {
-        throw std::runtime_error("unknown config: " + config);
+    // Store the cache pointer only when caching is enabled.
+    if (config == "P5") {
+        plan.cache = enable_cache ? &cache : nullptr;
+
+        const size_t cached_points =
+            (enable_cache && cache.k > 0)
+                ? cache.dist.size() / cache.k
+                : 0;
+
+        const size_t cached_distances =
+            enable_cache ? cache.dist.size() : 0;
+
+        std::cerr << "[P5 Profiling]"
+                  << " estimate_workload = " << plan.t_estimate << " ms"
+                  << ", assign_regions = " << plan.t_assignment << " ms"
+                  << ", cached_points = " << cached_points
+                  << ", cached_distances = " << cached_distances
+                  << '\n';
     }
+
     return plan;
 }

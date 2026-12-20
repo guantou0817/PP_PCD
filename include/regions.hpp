@@ -1,6 +1,6 @@
 #pragma once
-// ===================== Person 2：分區、成本估計、LPT =====================
-// 對應介面表：partition_regions()、estimate_workload()、assign_regions()
+// ===================== Person 2�???????????????�估�????LPT =====================
+// �????�???�表�?partition_regions()???estimate_workload()???assign_regions()
 #include <algorithm>
 #include <functional>
 #include <queue>
@@ -11,23 +11,27 @@
 #include <iostream>
 #include <omp.h>
 
-// partition_regions()：KD-tree → Regions（深度 d 的子樹，共 M = 2^d 個）
-inline std::vector<Region> partition_regions(const KDTree& tree, int threads) {
+// partition_regions()�?KD-tree ??? Regions�?深度 d ???�?樹�????? M = 2^d ???�?
+inline std::vector<Region> partition_regions(
+    const KDTree& tree,
+    int threads,
+    int regions_per_thread = 16
+) {
     int d = 0;
-    while ((1 << d) < 16 * threads) ++d;
+    while ((1 << d) < regions_per_thread * threads) ++d;
     d = std::min(d, tree.max_depth());
     return tree.subtree_ranges(d);
 }
 
-// 抽樣點的 kNN 結果快取：抽到的點不必在濾波時重查（但仍照常算統計與判斷）
+// ??�樣�???? kNN �????快�??�???��?��??�?�?�???�濾波�???????��??�?�???�常�?統�???????��?��??
 struct SampleCache {
     int k = 0;
-    std::vector<int> slot;        // slot[i] = 第 i 點在 dist 裡的位置；-1 表示沒抽到
-    std::vector<double> dist;     // 每個抽樣點 k 個距離
+    std::vector<int> slot;        // slot[i] = �? i �???? dist 裡�??�?置�??-1 表示�???��??
+    std::vector<double> dist;     // �??????�樣�? k ???�????
     const double* get(int i) const { return slot[i] < 0 ? nullptr : &dist[(size_t)slot[i] * k]; }
 };
 
-enum class CostModel { Count, NodeVisit };   // P4：W = N_j；P5：W = N_j · V̂_j
+enum class CostModel { Count, NodeVisit };   // P4�?W = N_j�?P5�?W = N_j · V??_j
 
 
 
@@ -56,7 +60,7 @@ inline std::vector<double> estimate_workload(
 
     const auto& perm = tree.perm();
 
-    // Step 1: 先完成所有 regions 的抽樣
+    // Step 1: ???�?????????? regions ?????�樣
     std::mt19937 rng(seed);
     std::vector<std::vector<int>> samples(regions.size());
 
@@ -86,7 +90,7 @@ inline std::vector<double> estimate_workload(
         total_samples += s;
     }
 
-    // Step 2: 預先配置 Cache，避免平行寫入 vector
+    // Step 2: ?????????�? Cache�???��??平�??寫�?? vector
     if (cache) {
         cache->k = k;
         cache->slot.assign(perm.size(), -1);
@@ -101,7 +105,7 @@ inline std::vector<double> estimate_workload(
         }
     }
 
-    // Step 3: 平行執行各 region 的 kNN estimation
+    // Step 3: 平�????��????? region ??? kNN estimation
     #pragma omp parallel num_threads(threads)
     {
         std::vector<int> idx(k);
@@ -126,7 +130,7 @@ inline std::vector<double> estimate_workload(
 
                 total += visits;
 
-                // 每個抽樣點有獨立的 Cache 寫入位置
+                // �??????�樣�??????��????? Cache 寫�?��??�?
                 if (cache) {
                     const size_t offset =
                         static_cast<size_t>(cache->slot[i]) * k;
@@ -151,17 +155,17 @@ inline std::vector<double> estimate_workload(
 
 
 
-// assign_regions()：Workloads + Threads → Assignment（LPT：大的先排，給目前最輕的 thread）
+// assign_regions()�?Workloads + Threads ??? Assignment�?LPT�?大�????????�?給�?��?????�???? thread�?
 inline std::vector<std::vector<int>> assign_regions(const std::vector<double>& W, int threads) {
     std::vector<int> order(W.size());
     for (size_t j = 0; j < W.size(); ++j) order[j] = (int)j;
     std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return W[a] > W[b]; });
-    using Load = std::pair<double, int>;                       // (累積工作量, thread)
+    using Load = std::pair<double, int>;                       // (累�??工�?????, thread)
     std::priority_queue<Load, std::vector<Load>, std::greater<Load>> heap;
     for (int t = 0; t < threads; ++t) heap.push({0.0, t});
     std::vector<std::vector<int>> assign(threads);
     for (int j : order) {
-        const Load top = heap.top(); heap.pop();   // 不用 structured binding，舊版 GCC 也能編
+        const Load top = heap.top(); heap.pop();   // �???? structured binding�??????? GCC �???�編
         assign[top.second].push_back(j);
         heap.push({top.first + W[j], top.second});
     }

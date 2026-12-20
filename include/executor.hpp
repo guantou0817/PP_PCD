@@ -21,6 +21,8 @@ struct alignas(64) ThreadStat {
     double busy = 0;      // ???æ­???????é»??????????ï¼???_iï¼?
     double loop = 0;      // ??´æ®µè¿´å????????ï¼???«å?? runtime ??¿å·¥ä½??????????ï¼?
     long points = 0;
+    double knn_time = 0;
+    double compute_time = 0;
     double sum = 0, sq_sum = 0;   // SOR/DSOR ç¬¬ä??è¼ªç????¨å?????
 };
 
@@ -30,6 +32,7 @@ struct RunResult {
     std::vector<double> chunk_times;
     std::vector<int> chunk_threads;
     double t_phase1 = 0, t_phase2 = 0;
+    double t_global_stats = 0;
     int threads_used = 0;            // runtime å¯¦é??çµ¦ç?? thread ??¸ï????¯è?½å????¼è??æ±????ï¼?
 };
 
@@ -59,6 +62,12 @@ struct ExecutionPlan {
     std::vector<std::vector<int>> assignment; // P4/P5ï¼?assignment[t] = thread t ??? chunk ç·¨è??ï¼?ç©? = ä¸????
     std::vector<double> workload;
     const SampleCache* cache = nullptr;       // P5ï¼???½æ¨£é»???? kNN å¿«å??
+    // Planning stage timings (milliseconds)
+    double t_partition = 0;
+    double t_permutation = 0;
+    double t_chunks = 0;
+    double t_estimate = 0;
+    double t_assignment = 0;
 };
 
 // ---------- parallel_denoise()ï¼?Algorithm + Scheduling ??? Labels ----------
@@ -83,8 +92,17 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
         for (int p = plan.chunks[c].first; p < plan.chunks[c].second; ++p) {
             const int i = plan.perm[p];
             const double* d = plan.cache ? plan.cache->get(i) : nullptr;
-            if (!d) { s.knn(i, k, idx, dist); d = dist; }
+
+            if (!d) {
+                const double kt = omp_get_wtime();
+                s.knn(i, k, idx, dist);
+                st.knn_time += omp_get_wtime() - kt;
+                d = dist;
+            }
+
+            const double ct = omp_get_wtime();
             const double v = f.compute(i, d);
+            st.compute_time += omp_get_wtime() - ct;
             value[i] = v;
             if (two_phase) { st.sum += v; st.sq_sum += v * v; }   // ??½æ¨£é»?ä¹?è¦?ç®???²çµ±è¨?
             else res.label[i] = f.decide(i, v, 0.0);              // ä¾????å§?ç·¨è??å¯«å?¥ï??ä¸??????????
@@ -123,12 +141,26 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
 
     // ===== ç¬¬ä??è¼ªï??SOR/DSOR ??¨å?¨å?????æª»å?¤æ?? =====
     if (two_phase) {
-        double sum = 0, sq = 0;   // ä¾? thread ç·¨è?????ä½µï??çµ??????¯é?????
-        for (const auto& st : res.stats) { sum += st.sum; sq += st.sq_sum; }
+        // Global Statistics & Threshold
+        const double tg0 = omp_get_wtime();
+
+        double sum = 0, sq = 0;
+        for (const auto& st : res.stats) {
+            sum += st.sum;
+            sq += st.sq_sum;
+        }
+
         const double thr = f.global_threshold(sum, sq, n);
+
+        res.t_global_stats = omp_get_wtime() - tg0;
+
+        // Phase 2: Label Generation
         const double t1 = omp_get_wtime();
+
         #pragma omp parallel for num_threads(threads) schedule(static)
-        for (int i = 0; i < n; ++i) res.label[i] = f.decide(i, value[i], thr);
+        for (int i = 0; i < n; ++i)
+            res.label[i] = f.decide(i, value[i], thr);
+
         res.t_phase2 = omp_get_wtime() - t1;
     }
     return res;
