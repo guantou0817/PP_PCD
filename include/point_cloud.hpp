@@ -1,6 +1,6 @@
 
 #pragma once
-// ===== é»???²è?????ï¼?Person 1 è²?è²¬è??æª?ï¼????è£¡å????¾å?¯ç?¨ç???????¬ï??=====
+
 #include <cstdint>
 #include <cstring>
 #include <fstream>
@@ -11,7 +11,7 @@
 #include <vector>
 
 struct PointCloud {
-    std::vector<float> x, y, z;   // SoA
+    std::vector<float> x, y, z;
     int size() const { return static_cast<int>(x.size()); }
 };
 
@@ -20,11 +20,14 @@ struct PointCloud {
 // deduplicate=false keeps all points in their original order.
 inline PointCloud load_bin(const std::string& path, bool deduplicate = true) {
     std::ifstream f(path, std::ios::binary);
-    if (!f) throw std::runtime_error("cannot open " + path);
+    if (!f) {
+        throw std::runtime_error("cannot open " + path);
+    }
 
     std::vector<float> raw;
+
     f.seekg(0, std::ios::end);
-    size_t bytes = static_cast<size_t>(f.tellg());
+    const size_t bytes = static_cast<size_t>(f.tellg());
     f.seekg(0);
 
     if (bytes % (4 * sizeof(float)) != 0) {
@@ -32,11 +35,16 @@ inline PointCloud load_bin(const std::string& path, bool deduplicate = true) {
     }
 
     raw.resize(bytes / sizeof(float));
-    f.read(reinterpret_cast<char*>(raw.data()), bytes);
-    if (!f) throw std::runtime_error("failed to read " + path);
+    f.read(reinterpret_cast<char*>(raw.data()),
+            static_cast<std::streamsize>(bytes));
+
+    if (!f) {
+        throw std::runtime_error("failed to read " + path);
+    }
 
     PointCloud pc;
     const size_t num_points = raw.size() / 4;
+
     pc.x.reserve(num_points);
     pc.y.reserve(num_points);
     pc.z.reserve(num_points);
@@ -44,6 +52,7 @@ inline PointCloud load_bin(const std::string& path, bool deduplicate = true) {
     if (deduplicate) {
         struct Key {
             uint32_t v[4];
+
             bool operator==(const Key& o) const {
                 return !std::memcmp(v, o.v, 16);
             }
@@ -64,15 +73,23 @@ inline PointCloud load_bin(const std::string& path, bool deduplicate = true) {
         seen.reserve(num_points);
 
         for (size_t i = 0; i < raw.size(); i += 4) {
-            float row[4] = {raw[i], raw[i + 1], raw[i + 2], raw[i + 3]};
+            float row[4] = {
+                raw[i], raw[i + 1], raw[i + 2], raw[i + 3]
+            };
+
+            // Treat -0.0 and +0.0 as identical during deduplication.
             for (float& v : row) {
-                if (v == 0.0f) v = 0.0f;
+                if (v == 0.0f) {
+                    v = 0.0f;
+                }
             }
 
             Key k;
             std::memcpy(k.v, row, 16);
 
-            if (!seen.insert(k).second) continue;
+            if (!seen.insert(k).second) {
+                continue;
+            }
 
             pc.x.push_back(raw[i]);
             pc.y.push_back(raw[i + 1]);
@@ -95,8 +112,10 @@ inline PointCloud synthetic_cloud(int n, unsigned seed = 42) {
     std::uniform_real_distribution<float> U(-30.f, 30.f), H(0.f, 3.f);
     std::normal_distribution<float> N(0.f, 0.3f);
     PointCloud pc;
+
     for (int i = 0; i < n; ++i) {
         float x, y, z;
+
         if (i % 20 == 0) {
             x = U(rng) * 0.3f;
             y = U(rng) * 0.3f;
@@ -110,10 +129,12 @@ inline PointCloud synthetic_cloud(int n, unsigned seed = 42) {
             y = U(rng);
             z = -1.7f + 0.02f * N(rng);
         }
+
         pc.x.push_back(x);
         pc.y.push_back(y);
         pc.z.push_back(z);
     }
+
     return pc;
 }
 

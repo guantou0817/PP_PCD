@@ -1,17 +1,20 @@
+
 #pragma once
-// ===================== Person 2ï¼???????????????¬ä¼°è¨????LPT =====================
-// å°????ä»???¢è¡¨ï¼?partition_regions()???estimate_workload()???assign_regions()
+
 #include <algorithm>
 #include <functional>
 #include <queue>
 #include <random>
 #include <vector>
-#include "kdtree.hpp"
 #include <chrono>
 #include <iostream>
 #include <omp.h>
 
-// partition_regions()ï¼?KD-tree ??? Regionsï¼?æ·±åº¦ d ???å­?æ¨¹ï????? M = 2^d ???ï¼?
+#include "kdtree.hpp"
+
+// Partition the KD-tree into regions.
+// The number of regions is approximately regions_per_thread * threads,
+// rounded up to the nearest power of two, subject to max_depth.
 inline std::vector<Region> partition_regions(
     const KDTree& tree,
     int threads,
@@ -19,21 +22,28 @@ inline std::vector<Region> partition_regions(
 ) {
     int d = 0;
     while ((1 << d) < regions_per_thread * threads) ++d;
+
     d = std::min(d, tree.max_depth());
     return tree.subtree_ranges(d);
 }
 
-// ??½æ¨£é»???? kNN çµ????å¿«å??ï¼???½å?°ç??é»?ä¸?å¿???¨æ¿¾æ³¢æ???????¥ï??ä½?ä»???§å¸¸ç®?çµ±è???????¤æ?·ï??
+// Cache sampled kNN distances for P5.
 struct SampleCache {
     int k = 0;
-    std::vector<int> slot;        // slot[i] = ç¬? i é»???? dist è£¡ç??ä½?ç½®ï??-1 è¡¨ç¤ºæ²???½å??
-    std::vector<double> dist;     // æ¯??????½æ¨£é»? k ???è·????
-    const double* get(int i) const { return slot[i] < 0 ? nullptr : &dist[(size_t)slot[i] * k]; }
+    std::vector<int> slot;
+    std::vector<double> dist;
+
+    const double* get(int i) const {
+        return slot[i] < 0
+            ? nullptr
+            : &dist[static_cast<size_t>(slot[i]) * k];
+    }
 };
 
-enum class CostModel { Count, NodeVisit };   // P4ï¼?W = N_jï¼?P5ï¼?W = N_j Â· V??_j
-
-
+enum class CostModel {
+    Count,
+    NodeVisit
+};
 
 inline std::vector<double> estimate_workload(
     const KDTree& tree,
@@ -60,7 +70,7 @@ inline std::vector<double> estimate_workload(
 
     const auto& perm = tree.perm();
 
-    // Step 1: ???å®?????????? regions ?????½æ¨£
+    // Step 1: Randomly sample points from each region.
     std::mt19937 rng(seed);
     std::vector<std::vector<int>> samples(regions.size());
 
@@ -75,7 +85,8 @@ inline std::vector<double> estimate_workload(
         }
 
         const int s = std::min(
-            Nj, std::max(32, (int)(Nj * sample_ratio))
+            Nj,
+            std::max(32, static_cast<int>(Nj * sample_ratio))
         );
 
         std::vector<int> pick(
@@ -90,7 +101,7 @@ inline std::vector<double> estimate_workload(
         total_samples += s;
     }
 
-    // Step 2: ?????????ç½? Cacheï¼???¿å??å¹³è??å¯«å?? vector
+    // Step 2: Allocate cache storage when enabled.
     if (cache) {
         cache->k = k;
         cache->slot.assign(perm.size(), -1);
@@ -105,7 +116,7 @@ inline std::vector<double> estimate_workload(
         }
     }
 
-    // Step 3: å¹³è????·è????? region ??? kNN estimation
+    // Step 3: Estimate node visits in parallel.
     #pragma omp parallel num_threads(threads)
     {
         std::vector<int> idx(k);
@@ -130,7 +141,7 @@ inline std::vector<double> estimate_workload(
 
                 total += visits;
 
-                // æ¯??????½æ¨£é»??????¨ç????? Cache å¯«å?¥ä??ç½?
+                // Store sampled distances in cache.
                 if (cache) {
                     const size_t offset =
                         static_cast<size_t>(cache->slot[i]) * k;
@@ -153,21 +164,46 @@ inline std::vector<double> estimate_workload(
     return W;
 }
 
-
-
-// assign_regions()ï¼?Workloads + Threads ??? Assignmentï¼?LPTï¼?å¤§ç????????ï¼?çµ¦ç?®å?????è¼???? threadï¼?
-inline std::vector<std::vector<int>> assign_regions(const std::vector<double>& W, int threads) {
+// Assign regions to threads using Longest Processing Time (LPT).
+inline std::vector<std::vector<int>> assign_regions(
+    const std::vector<double>& W,
+    int threads
+) {
     std::vector<int> order(W.size());
-    for (size_t j = 0; j < W.size(); ++j) order[j] = (int)j;
-    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return W[a] > W[b]; });
-    using Load = std::pair<double, int>;                       // (ç´¯ç??å·¥ä?????, thread)
-    std::priority_queue<Load, std::vector<Load>, std::greater<Load>> heap;
-    for (int t = 0; t < threads; ++t) heap.push({0.0, t});
+
+    for (size_t j = 0; j < W.size(); ++j) {
+        order[j] = static_cast<int>(j);
+    }
+
+    std::stable_sort(
+        order.begin(),
+        order.end(),
+        [&](int a, int b) {
+            return W[a] > W[b];
+        }
+    );
+
+    using Load = std::pair<double, int>;
+
+    std::priority_queue<
+        Load,
+        std::vector<Load>,
+        std::greater<Load>
+    > heap;
+
+    for (int t = 0; t < threads; ++t) {
+        heap.push({0.0, t});
+    }
+
     std::vector<std::vector<int>> assign(threads);
+
     for (int j : order) {
-        const Load top = heap.top(); heap.pop();   // ä¸???? structured bindingï¼??????? GCC ä¹???½ç·¨
+        const Load top = heap.top();
+        heap.pop();
+
         assign[top.second].push_back(j);
         heap.push({top.first + W[j], top.second});
     }
+
     return assign;
 }

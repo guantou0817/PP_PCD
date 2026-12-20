@@ -7,5 +7,6 @@ endif()
 find_package(OpenMP REQUIRED)
 add_executable(denoise src/main.cpp)
 target_include_directories(denoise PRIVATE include)
-target_compile_options(denoise PRIVATE -O2 -Wall -Wextra)
+# -ffp-contract=off：禁止把 x*x+y*y 合併成 FMA，DROR/DSOR 的 float32 range 才會和 numpy 逐位元相同
+target_compile_options(denoise PRIVATE -O2 -Wall -Wextra -ffp-contract=off)
 target_link_libraries(denoise PRIVATE OpenMP::OpenMP_CXX)

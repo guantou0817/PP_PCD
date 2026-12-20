@@ -1,10 +1,13 @@
 
 #include <omp.h>
+
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <stdexcept>
 #include <string>
+
 #include "plans.hpp"
 
 // Usage:
