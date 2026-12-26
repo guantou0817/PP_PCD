@@ -31,9 +31,15 @@ import time
 
 CONFIGS = ["seq", "P1", "P2", "P2g", "P3", "P4", "P5"]
 FILTERS = ["ror", "sor", "dror", "dsor"]
-CSV_COLS = ["filter", "config", "threads", "n", "regions", "t_build", "t_plan", "t_phase1", "t_phase2",
-            "lambda", "sched_overhead", "kept", "mismatch"]
-OUT_COLS = ["frame", "rep"] + CSV_COLS + ["threads_req", "wall", "load1", "host"]
+# denoise 輸出的欄位（和 src/main.cpp 的 --header 一致；t_*_ms 為毫秒，其餘 t_* 為秒）
+CSV_COLS = ["filter", "config", "threads", "n", "regions", "t_build", "t_plan", "t_phase1", "t_global_stats_ms",
+            "t_phase2", "lambda", "sched_overhead", "kept", "mismatch",
+            "knn_thread_ms_sum", "knn_thread_ms_max", "compute_thread_ms_sum", "compute_thread_ms_max",
+            "t_partition_ms", "t_permutation_ms", "t_chunks_ms", "t_estimate_ms", "t_assignment_ms"]
+# 寫進 raw.csv 的欄位：維持舊版的 13 欄，舊結果可以直接續跑、analyze.py 不用改
+KEEP_COLS = ["filter", "config", "threads", "n", "regions", "t_build", "t_plan", "t_phase1", "t_phase2",
+             "lambda", "sched_overhead", "kept", "mismatch"]
+OUT_COLS = ["frame", "rep"] + KEEP_COLS + ["threads_req", "wall", "load1", "host"]
 
 
 TRANSIENT = ("sbatch: error", "srun: error", "Socket timed out", "Unable to contact slurm")
@@ -138,7 +144,7 @@ def main():
     new_file = not os.path.exists(a.out)
     t_start = time.time()
     with open(a.out, "a", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=OUT_COLS)
+        w = csv.DictWriter(fh, fieldnames=OUT_COLS, extrasaction="ignore")
         if new_file:
             w.writeheader()
         for i, (fr, f, c, t) in enumerate(todo, 1):

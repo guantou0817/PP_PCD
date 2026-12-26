@@ -147,21 +147,6 @@ inline ExecutionPlan make_plan(
         // P5 optionally reuses sampled kNN distances.
         if (config == "P5") {
             plan.cache = enable_cache ? &cache : nullptr;
-
-            const size_t cached_points =
-                (enable_cache && cache.k > 0)
-                    ? cache.dist.size() / cache.k
-                    : 0;
-
-            const size_t cached_distances =
-                enable_cache ? cache.dist.size() : 0;
-
-            std::cerr << "[P5 Profiling]"
-                      << " estimate_workload = " << plan.t_estimate << " ms"
-                      << ", assign_regions = " << plan.t_assignment << " ms"
-                      << ", cached_points = " << cached_points
-                      << ", cached_distances = " << cached_distances
-                      << '\n';
         }
     }
 

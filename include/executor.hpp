@@ -1,11 +1,11 @@
 #pragma once
-// ===================== Person 3ï¼?å¹³è????·è????? =====================
-// å°????ä»???¢è¡¨ï¼?parallel_denoise()ï¼?integrate_results() ä½µå?¥å?¶ä¸­ï¼?
-// ??????å¹³è??è¨­å????½æ?¯ã??ä¾??????????åº? permï¼????é»??????? chunkï¼?äº¤çµ¦ thread???ï¼?å·®å?¥å?ªå?? ExecutionPlanï¼?
-//   P1ï¼?perm = ???å§????åº?ï¼?chunk = n/T ç­????ï¼?static
-//   P2ï¼?perm = ???å§????åº?ï¼?chunk = N/2^dï¼?dynamic,1ï¼???? guidedï¼?
-//   P3ï¼?perm = KD-tree ???åº?ï¼?chunk = æ¯?æ£µå??æ¨¹ï??dynamic,1
-//   P4/P5ï¼???? P3 ??? chunkï¼?ä½???? assign_regions() ??? LPT ??????è¡¨å?·è??
+// ===================== Person 3ï¼šå¹³è¡ŒåŸ·è¡Œå™¨ =====================
+// å°æ‡‰ä»‹é¢è¡¨ï¼šparallel_denoise()ï¼ˆintegrate_results() ä½µå…¥å…¶ä¸­ï¼‰
+// æ‰€æœ‰å¹³è¡Œè¨­å®šéƒ½æ˜¯ã€Œä¾æŸå€‹é †åº permï¼ŒæŠŠé»åˆ‡æˆ chunkï¼Œäº¤çµ¦ threadã€ï¼Œå·®åˆ¥åªåœ¨ ExecutionPlanï¼š
+//   P1ï¼šperm = åŸå§‹é †åºï¼Œchunk = n/T ç­‰åˆ†ï¼Œstatic
+//   P2ï¼šperm = åŸå§‹é †åºï¼Œchunk = N/2^dï¼Œdynamic,1ï¼ˆæˆ– guidedï¼‰
+//   P3ï¼šperm = KD-tree é †åºï¼Œchunk = æ¯æ£µå­æ¨¹ï¼Œdynamic,1
+//   P4/P5ï¼šåŒ P3 çš„ chunkï¼Œä½†ç…§ assign_regions() çš„ LPT åˆ†é…è¡¨åŸ·è¡Œ
 #include <omp.h>
 #include <cstdint>
 #include <numeric>
@@ -14,29 +14,29 @@
 #include "filters.hpp"
 #include "regions.hpp"
 
-using Chunk = std::pair<int, int>;   // perm è£¡ç?? [begin, end)
+using Chunk = std::pair<int, int>;   // perm è£¡çš„ [begin, end)
 
-// æ¯???? thread ???çµ±è??ï¼?alignas(64) ??¿å?? false sharing
+// æ¯å€‹ thread çš„çµ±è¨ˆï¼›alignas(64) é¿å… false sharing
 struct alignas(64) ThreadStat {
-    double busy = 0;      // ???æ­???????é»??????????ï¼???_iï¼?
-    double loop = 0;      // ??´æ®µè¿´å????????ï¼???«å?? runtime ??¿å·¥ä½??????????ï¼?
+    double busy = 0;      // çœŸæ­£è™•ç†é»çš„æ™‚é–“ï¼ˆÏ„_iï¼‰
+    double loop = 0;      // æ•´æ®µè¿´åœˆæ™‚é–“ï¼ˆå«å‘ runtime æ‹¿å·¥ä½œçš„æ™‚é–“ï¼‰
     long points = 0;
     double knn_time = 0;
     double compute_time = 0;
-    double sum = 0, sq_sum = 0;   // SOR/DSOR ç¬¬ä??è¼ªç????¨å?????
+    double sum = 0, sq_sum = 0;   // SOR/DSOR ç¬¬ä¸€è¼ªçš„éƒ¨åˆ†å’Œ
 };
 
 struct RunResult {
-    std::vector<uint8_t> label;      // ä¾????å§?ç·¨è??ï¼?1 ä¿???????0 ??ªé??
+    std::vector<uint8_t> label;      // ä¾åŸå§‹ç·¨è™Ÿï¼š1 ä¿ç•™ã€0 åˆªé™¤
     std::vector<ThreadStat> stats;
     std::vector<double> chunk_times;
     std::vector<int> chunk_threads;
     double t_phase1 = 0, t_phase2 = 0;
     double t_global_stats = 0;
-    int threads_used = 0;            // runtime å¯¦é??çµ¦ç?? thread ??¸ï????¯è?½å????¼è??æ±????ï¼?
+    int threads_used = 0;            // runtime å¯¦éš›çµ¦çš„ thread æ•¸ï¼ˆå¯èƒ½å°‘æ–¼è¦æ±‚çš„ï¼‰
 };
 
-// ---------- å¾ªå???????¬ï??æ­?ç¢ºç??æ¡???? C++ ??ºæ??ï¼?----------
+// ---------- å¾ªåºç‰ˆæœ¬ï¼ˆæ­£ç¢ºç­”æ¡ˆçš„ C++ åŸºæº–ï¼‰----------
 inline std::vector<uint8_t> run_sequential(const Filter& f, const NeighborSearch& s, int n) {
     const int k = f.k();
     std::vector<int> idx(k); std::vector<double> dist(k);
@@ -53,15 +53,16 @@ inline std::vector<uint8_t> run_sequential(const Filter& f, const NeighborSearch
     return label;
 }
 
-// ---------- ??·è??è¨???«ï??P1???P5 ??½ç?¨å??ä¸????çµ?æ§????è¿? ----------
+// ---------- åŸ·è¡Œè¨ˆç•«ï¼šP1â€“P5 éƒ½ç”¨åŒä¸€å€‹çµæ§‹æè¿° ----------
 struct ExecutionPlan {
-    std::vector<int> perm;                    // é»?????????????åº?ï¼????å§????åº???? KD-tree ???åº?ï¼?
-    std::vector<Chunk> chunks;                // perm è£¡ç?? [begin, end)
-    omp_sched_t schedule = omp_sched_static;  // P1???P3 ??? OpenMP ???ç¨?
+    std::vector<int> perm;                    // é»çš„è™•ç†é †åºï¼ˆåŸå§‹é †åºæˆ– KD-tree é †åºï¼‰
+    std::vector<Chunk> chunks;                // perm è£¡çš„ [begin, end)
+    omp_sched_t schedule = omp_sched_static;  // P1â€“P3 ç”¨ OpenMP æ’ç¨‹
     int chunk_size = 1;
-    std::vector<std::vector<int>> assignment; // P4/P5ï¼?assignment[t] = thread t ??? chunk ç·¨è??ï¼?ç©? = ä¸????
+    std::vector<std::vector<int>> assignment; // P4/P5ï¼šassignment[t] = thread t çš„ chunk ç·¨è™Ÿï¼›ç©º = ä¸ç”¨
     std::vector<double> workload;
-    const SampleCache* cache = nullptr;       // P5ï¼???½æ¨£é»???? kNN å¿«å??
+    bool profile = false;                     // trueï¼šé€é»é‡ kNN / compute æ™‚é–“ï¼ˆ--profileï¼Œæœƒè®“ç¬¬ä¸€è¼ªæ…¢ç´„ 5%ï¼‰
+    const SampleCache* cache = nullptr;       // P5ï¼šæŠ½æ¨£é»çš„ kNN å¿«å–
     // Planning stage timings (milliseconds)
     double t_partition = 0;
     double t_permutation = 0;
@@ -70,8 +71,8 @@ struct ExecutionPlan {
     double t_assignment = 0;
 };
 
-// ---------- parallel_denoise()ï¼?Algorithm + Scheduling ??? Labels ----------
-// integrate_results() ä¸????è¦???¨ç????½å??ï¼?æ¯???? thread ??´æ?¥ä?????å§?ç·¨è??å¯«å?¥å??ä¸???? label ?????????
+// ---------- parallel_denoise()ï¼šAlgorithm + Scheduling â†’ Labels ----------
+// integrate_results() ä¸éœ€è¦ç¨ç«‹å‡½å¼ï¼šæ¯å€‹ thread ç›´æ¥ä¾åŸå§‹ç·¨è™Ÿå¯«å…¥åŒä¸€å€‹ label é™£åˆ—ã€‚
 inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int n,
                                   const ExecutionPlan& plan, int threads) {
     RunResult res;
@@ -86,36 +87,41 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
     const bool use_assign = !plan.assignment.empty();
     omp_set_schedule(plan.schedule, plan.chunk_size);
 
-    // ??????ä¸???? chunkï¼???¥é?°å??ï¼????è®?å¿«å??ï¼???? ç®???? ???ï¼???®é??æ®µï????´æ?¥å?¤æ??
+    // è™•ç†ä¸€å€‹ chunkï¼šæŸ¥é„°å±…ï¼ˆæˆ–è®€å¿«å–ï¼‰â†’ ç®—å€¼ â†’ï¼ˆå–®éšæ®µï¼‰ç›´æ¥åˆ¤æ–·
     auto process_chunk = [&](int c, ThreadStat& st, int* idx, double* dist) {
         const double c0 = omp_get_wtime();
         for (int p = plan.chunks[c].first; p < plan.chunks[c].second; ++p) {
             const int i = plan.perm[p];
             const double* d = plan.cache ? plan.cache->get(i) : nullptr;
 
-            if (!d) {
-                const double kt = omp_get_wtime();
-                s.knn(i, k, idx, dist);
-                st.knn_time += omp_get_wtime() - kt;
-                d = dist;
+            double v;
+            if (plan.profile) {
+                if (!d) {
+                    const double kt = omp_get_wtime();
+                    s.knn(i, k, idx, dist);
+                    st.knn_time += omp_get_wtime() - kt;
+                    d = dist;
+                }
+                const double ct = omp_get_wtime();
+                v = f.compute(i, d);
+                st.compute_time += omp_get_wtime() - ct;
+            } else {
+                if (!d) { s.knn(i, k, idx, dist); d = dist; }
+                v = f.compute(i, d);
             }
-
-            const double ct = omp_get_wtime();
-            const double v = f.compute(i, d);
-            st.compute_time += omp_get_wtime() - ct;
             value[i] = v;
-            if (two_phase) { st.sum += v; st.sq_sum += v * v; }   // ??½æ¨£é»?ä¹?è¦?ç®???²çµ±è¨?
-            else res.label[i] = f.decide(i, v, 0.0);              // ä¾????å§?ç·¨è??å¯«å?¥ï??ä¸??????????
+            if (two_phase) { st.sum += v; st.sq_sum += v * v; }   // æŠ½æ¨£é»ä¹Ÿè¦ç®—é€²çµ±è¨ˆ
+            else res.label[i] = f.decide(i, v, 0.0);              // ä¾åŸå§‹ç·¨è™Ÿå¯«å…¥ï¼Œä¸éœ€åŠ é–
         }
         const double elapsed = omp_get_wtime() - c0;
-        st.busy += elapsed;
+        st.busy += elapsed;                                        // åªç´¯åŠ è™•ç†é»çš„æ™‚é–“
         st.points += plan.chunks[c].second - plan.chunks[c].first;
 
         res.chunk_times[c] = elapsed;
         res.chunk_threads[c] = omp_get_thread_num();
     };
 
-    // ===== ç¬¬ä??è¼? =====
+    // ===== ç¬¬ä¸€è¼ª =====
     const double t0 = omp_get_wtime();
     #pragma omp parallel num_threads(threads)
     {
@@ -127,24 +133,24 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
         std::vector<int> idx(k); std::vector<double> dist(k);
         const double loop0 = omp_get_wtime();
         if (use_assign) {
-            // ???å¸? nth == assignment.size()ï¼?æ¯???? thread ??ªå????ªå·±???ä»½ï??
-            // ??? runtime çµ¦ç?? thread æ¯?è¼?å°?ï¼???? stride ???å¤???ºä???????????è¡¨æ?¥æ??ï¼???¿å??æ¼?é»?
+            // é€šå¸¸ nth == assignment.size()ï¼Œæ¯å€‹ thread åªåšè‡ªå·±é‚£ä»½ï¼›
+            // è‹¥ runtime çµ¦çš„ thread æ¯”è¼ƒå°‘ï¼Œç”¨ stride æŠŠå¤šå‡ºä¾†çš„åˆ†é…è¡¨æ¥æ‰‹ï¼Œé¿å…æ¼é»
             for (int t = tid; t < (int)plan.assignment.size(); t += nth)
                 for (int c : plan.assignment[t]) process_chunk(c, st, idx.data(), dist.data());
         } else {
             #pragma omp for schedule(runtime) nowait
             for (int c = 0; c < num_chunks; ++c) process_chunk(c, st, idx.data(), dist.data());
         }
-        st.loop = omp_get_wtime() - loop0;   // ä¸???«ç??å¾? barrier
+        st.loop = omp_get_wtime() - loop0;   // ä¸å«ç­‰å¾… barrier
     }
     res.t_phase1 = omp_get_wtime() - t0;
 
-    // ===== ç¬¬ä??è¼ªï??SOR/DSOR ??¨å?¨å?????æª»å?¤æ?? =====
+    // ===== ç¬¬äºŒè¼ªï¼šSOR/DSOR ç”¨å…¨åŸŸé–€æª»åˆ¤æ–· =====
     if (two_phase) {
         // Global Statistics & Threshold
         const double tg0 = omp_get_wtime();
 
-        double sum = 0, sq = 0;
+        double sum = 0, sq = 0;   // ä¾ thread ç·¨è™Ÿåˆä½µï¼Œçµæœå¯é‡ç¾
         for (const auto& st : res.stats) {
             sum += st.sum;
             sq += st.sq_sum;
@@ -166,11 +172,11 @@ inline RunResult parallel_denoise(const Filter& f, const NeighborSearch& s, int 
     return res;
 }
 
-// ---------- ???è¨­å????? perm ??? chunk ----------
+// ---------- å„è¨­å®šçš„ perm èˆ‡ chunk ----------
 inline std::vector<int> identity_perm(int n) {
     std::vector<int> p(n); std::iota(p.begin(), p.end(), 0); return p;
 }
-// ??? [0, n) å¹³å???????? m æ®?
+// æŠŠ [0, n) å¹³å‡åˆ‡æˆ m æ®µ
 inline std::vector<Chunk> equal_chunks(int n, int m) {
     std::vector<Chunk> c;
     for (int j = 0; j < m; ++j) c.emplace_back((long)n * j / m, (long)n * (j + 1) / m);

@@ -5,4 +5,4 @@
 - 每組 1 次 warm-up + 10 次取中位數，`--verify` mismatch 全部為 0（25080 次執行）
 - `regions_r{R}.csv`：`--regions-per-thread R`，R = 1–128（M = 8–1024），設定 P2 P3 P4 P5
 - `sample_s{s}.csv`：`--sample s`，s = 0.005–0.2，設定 P5（預設 R = 16）
-- 執行紀錄：`../sensitivity.log`；結論見專案 README 的 P3 段落
+- 執行紀錄：`run.log`；結論見專案 README 的 P3 段落

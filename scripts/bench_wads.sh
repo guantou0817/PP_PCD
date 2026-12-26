@@ -97,6 +97,7 @@ for run_id in "${RUN_IDS[@]}"; do
                         --build par
                         --sample "$SAMPLE"
                         --header
+                        --profile
                     )
 
                     if [ "$DATASET" = "wads" ]; then

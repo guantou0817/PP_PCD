@@ -1,21 +1,127 @@
-# Parallel Point Cloud Denoising — 專案骨架
+# 平行點雲去雜訊：效能最佳化與工作負載平衡
 
-可編譯、可執行。P1–P5 與四種濾波都能跑，且已通過兩種一致性測試：
-- 平行版 vs C++ 循序版：4 濾波 × 6 設定 × 1/2/4 threads 全部逐點相同（`scripts/test_all.sh`）
-- C++ vs 參考論文 Python（`pointcloud_filters.py`）：四種濾波 100% 一致
+NYCU 平行程式設計 2026 期末專題 Group 16 — Feng-Dian Su、Yu-Ting Tseng、Guan-Lin Lai
 
-KD-tree 已換成真正的樹搜尋（`feature/kdtree`，見 `PERSON2_API.md`）。
+用 C++17 / OpenMP 平行化四種 LiDAR 降雪去雜訊濾波器（ROR、SOR、DROR、DSOR），在 WADS 真實雪天掃描上比較六種平行設定的加速、負載平衡與快取局部性。
+所有平行結果都和循序版逐點相同，也和參考論文的 Python 實作逐點相同。
 
-## 建置與測試
-```bash
-cmake -S . -B build && cmake --build build
-./scripts/test_all.sh                                   # 平行 vs 循序
-./build/denoise --input frame.bin --filter sor --config P3 --threads 8 --out ours.label --header
-python scripts/make_oracle.py --repo <參考repo> --frames "data/*.bin" --out oracle/
-python scripts/compare_labels.py ours.label oracle/frame_sor.label
+- 評估章節的表格與圖：[`results/report/`](results/report/)（`EVALUATION.md`、`tables.md`）
+
+## 六種平行設定
+
+所有設定共用同一棵唯讀 KD-tree，差別只在「點的順序、工作單位、分配方式」：
+
+| 設定 | 點的順序 | 工作單位 | 分配方式 | 比較目的 |
+|---|---|---|---|---|
+| P1 | 輸入順序 | T 個等分區塊 | static | 傳統基準 |
+| P2 / P2g | 輸入順序 | M 個等分區塊 | dynamic,1 / guided,1 | 只有執行期平衡 |
+| **P3** | KD-tree 順序 | M 個子樹區域 | dynamic,1 | 區域性 + 執行期平衡 |
+| P4 | KD-tree 順序 | M 個子樹區域 | LPT，W = 點數 N | 事先依點數分配 |
+| P5 | KD-tree 順序 | M 個子樹區域 | LPT，W = N · V̂（抽樣 2% 估計走訪節點數） | 事先依成本模型分配 |
+
+M = 不小於 16T 的 2 的次方（T=8 時 128 個區域）。SOR / DSOR 需要全域平均與標準差：第一階段各 thread 私有累加、依 thread 編號合併，第二階段再判斷。
+
+## 主要結果
+
+課程工作站（12 vCPU VM，實體 i5-10500）、T = 8、WADS 序列 11 的 5 個 frame（去重後約 12 萬點）、4 濾波 × 5 frame 的幾何平均：
+
+| | P1 | P2 | P2g | **P3** | P4 | P5 |
+|---|---|---|---|---|---|---|
+| 加速 S₈（含建樹） | 3.63 | 4.36 | 4.09 | **4.77** | 4.04 | 3.90 |
+| 不平衡比 λ | 1.29 | 1.02 | 1.10 | **1.03** | 1.24 | 1.24 |
+
+- **P3 在所有濾波、所有點雲大小下最快**。濾波本身加速 6.2×（98.9 → 15.9 ms），整體受循序比例較高的建樹限制。
+- 點雲變大時差距拉開：185 萬點時 P3 4.96×、P2 3.11×。P2 第一階段 689 ms vs P3 336 ms，原因是 LLC miss 2 倍、cycles 多 27%（本地 `perf stat`）。
+- 事先分配（P1 / P4 / P5）在共享、速度不一致的 vCPU 上 λ ≈ 1.24–1.29。P5 的成本估計在大點雲上相關 0.97，但動態排程不用估計就能達到同樣的平衡。
+- 本地 i9-13900KF（只用 8 個 P 核）同樣的 5 個 frame：P3 5.95×、λ 1.02。
+
+## 目錄結構
+
+```
+include/            核心實作（header-only）：點雲讀檔、濾波器、KD-tree、區域與成本估計、執行計畫、平行執行器
+src/main.cpp        denoise 主程式（CLI，一次執行輸出一行 CSV）
+src/test_*.cpp      KD-tree / 區域的正確性測試與參數實驗
+src/p3_*.cpp        報告用的分析工具（區域成本與模擬 λ、建樹冷啟動）
+scripts/            benchmark、標準答案、驗證、分析、畫圖
+results/            所有實驗的原始資料、彙整表與圖（索引見下方）
+docs/               KD-tree 介面說明
+data/               WADS 資料（不在 repo 內，見「資料」）
 ```
 
-## 模組與負責人
+## 建置與測試
+
+需要 GCC ≥ 11（C++17、OpenMP）與 CMake ≥ 3.16。
+
+```bash
+cmake -S . -B build && cmake --build build -j
+ctest --test-dir build        # KD-tree / 區域正確性 + 4 濾波 × 6 設定 × 1/2/4 threads 平行 vs 循序逐點一致
+
+./build/denoise --input data/wads/11/velodyne/039498.bin --filter sor --config P3 --threads 8 --header
+./build/denoise --synthetic 20000 --filter dsor --config P5 --threads 4 --verify --header   # 不需資料
+```
+
+常用選項：`--config seq|P1|P2|P2g|P3|P4|P5`、`--filter ror|sor|dror|dsor`、`--verify`（和循序版逐點比對）、
+`--out file.label`、`--stats`（每個 thread 的 busy / 排程開銷）、`--profile`（逐點 kNN / compute 時間，會讓第一階段慢約 5%）、
+`--regions-per-thread R`、`--sample r`、`--region-csv FILE`。
+
+## 資料
+
+使用 WADS（Winter Adverse Driving dataSet）的序列 11、15、30，解壓到 `data/wads/<序列>/`（`velodyne/*.bin`、`labels/*.label`），本 repo 不附資料。
+
+- 讀檔時移除完全重複的點（WADS 約 43% 的點完全重複），點的編號 = 去重後的原始順序
+- 大點雲：`python3 scripts/merge_frames.py --seq-dir data/wads/11 --start 0 --counts 1 2 4 8 16 --out data/merged`
+  （用 poses.txt 合併連續 scan，去重後 116k–1.85M 點）
+
+## 重現實驗
+
+```bash
+# 課程工作站（Slurm run，每個 frame × filter 申請一次 8 vCPU）
+F5=$(echo data/wads/11/velodyne/{039498,039523,039548,039573,039599}.bin)   # 102 個 frame 中等距取 5 個
+FRAMES="$F5" OUT=results/round1.csv CPUS=8 bash scripts/run_on_workstation.sh
+
+# 一般機器（本地 i9 只用 P 核：taskset -c 0-15）
+taskset -c 0-15 python3 scripts/bench.py --frames $F5 --threads 1 2 4 6 8 --verify --out results/raw.csv
+
+# 彙整與畫圖
+python3 scripts/analyze.py results/raw.csv --outdir results/round1
+python3 scripts/analyze_scaling.py results/scal.csv --outdir results/scal --threads 8
+python3 scripts/make_report.py --round results/round1_t8_wads11 --scal results/scal_wads11 --out results/report
+
+# 和 Python 標準答案逐點比對（需要 numpy / scipy）
+python3 scripts/verify.py --frames "data/wads/11/velodyne/*.bin" --labels-dir out/labels --wads-labels
+```
+
+每組設定 1 次 warm-up + 10 次，取中位數；加速 = 同一 frame、同一濾波的循序中位數 / 平行中位數，再對 4 濾波 × 5 frame 取幾何平均。
+
+## 結果索引
+
+| 資料夾 | 內容 | 機器 |
+|---|---|---|
+| `results/report/` | 報告評估章節的表格（`tables.md`、`table_*.csv`）與圖 | — |
+| `results/round1_t8_wads11/` | **主實驗**：序列 11 的 5 個 frame × 4 濾波 × 7 設定 × T=1–8，正確性比對 | 工作站 |
+| `results/scal_wads11/` | 規模實驗：合併 1–16 個 scan（116k–1.85M 點） | 工作站 |
+| `results/round1_wads11/` | 第一輪（T ≤ 6），已由 `round1_t8_wads11` 取代 | 工作站 |
+| `results/local_wads/` | 序列 11 / 15 / 30 各 5 個 frame 的完整 benchmark | 本地 i9（P 核） |
+| `results/perf_wads/` | `perf stat` cache miss（116k、1.85M 點） | 本地 i9（P 核） |
+| `results/sensitivity/` | 區域數 M 與 P5 抽樣比例的敏感度 | 本地 i9（P 核） |
+| `results/region_profiling/` | 每個區域的估計工作量與實際時間（`--region-csv`） | 本地 |
+| `results/synthetic/` | 開發期合成資料的排程與 cache 檢查 | 本地 |
+
+每個資料夾都有 `README.md` 說明產生方式；`env.txt` 記錄機器、編譯器與 OpenMP 設定。
+
+## 分工
+
+| 成員 | 負責 |
+|---|---|
+| Feng-Dian Su（空間結構） | KD-tree 搜尋與走訪節點計數；由 KD 子樹切分區域；工作量估計與 LPT 分配；區域層級剖析 |
+| Yu-Ting Tseng（濾波與評估） | 介面；ROR、SOR、DROR、DSOR；Python 標準答案；逐點驗證與 precision / recall；benchmark 與分析腳本；工作站實驗；thread 數、規模實驗與報告圖表 |
+| Guan-Lin Lai（執行與排程） | 平行執行器、P1–P5 執行計畫與命令列介面；平行建樹；busy time、λ、cache miss 與敏感度實驗；冷啟動與 P5 成本模型分析 |
+
+口頭報告與期末報告由三人共同準備與編修。
+
+## 實作細節
+
+### 模組與負責人
 
 | 檔案 | 負責 | 介面 | 輸入 → 輸出 |
 |---|---|---|---|
@@ -32,7 +138,7 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
 | `include/plans.hpp` | P3 | `make_plan()` | "P1".."P5" → `ExecutionPlan` |
 | `src/main.cpp` | P3 | CLI | 參數 → 一行 CSV |
 
-## 資料流
+### 資料流
 ```
 .bin ─load_bin()─► PointCloud ─KDTree()─► tree
                                             │ perm(), subtree_ranges(d)
@@ -50,24 +156,26 @@ python scripts/compare_labels.py ours.label oracle/frame_sor.label
                                       main 輸出 CSV ─► benchmark 腳本
 ```
 
-## 關鍵約定（改之前三人要先講好）
+### 關鍵約定
 1. **點的編號 = 去重複後的原始掃描順序**。label、oracle、比對都用這個編號。
 2. **`knn()` 回傳 k 個點（含自己），距離由近到遠，double，單位是距離不是平方。**
 3. **Filter 只處理單點**，不能自己寫 for 迴圈；迴圈與排程是 P3 的事。
 4. **KD-tree 建好後唯讀**，所有 thread 共用，不加鎖。
 5. **`perm()` 中同一棵子樹的點是連續一段**；`subtree_ranges(d)` 回傳 perm 裡的 [begin, end)。
 6. **抽樣點的 kNN 存在 `SampleCache`**：濾波時直接讀快取，但仍照常算統計與判斷。
-7. CSV 欄位：`filter,config,threads,n,regions,t_build,t_plan,t_phase1,t_phase2,lambda,sched_overhead,kept,mismatch`
+7. CSV 欄位：`filter,config,threads,n,regions,t_build,t_plan,t_phase1,t_global_stats_ms,t_phase2,lambda,sched_overhead,kept,mismatch,`
+   `knn_thread_ms_sum,knn_thread_ms_max,compute_thread_ms_sum,compute_thread_ms_max,t_partition_ms,t_permutation_ms,t_chunks_ms,t_estimate_ms,t_assignment_ms`
+   （`t_*_ms` 為毫秒，其餘 `t_*` 為秒；`sched_overhead` 是占 phase1 的百分比；`knn_*` / `compute_*` 要加 `--profile` 才會量，否則為 0）
 
-## Person 1：benchmark 與驗證流程
+### P1：benchmark 與驗證流程
 
 ```bash
 # 0. 循序基準：--config seq = 1 thread、循序建樹、run_sequential()（speedup 的分母 τ_seq）
 ./build/denoise --input frame.bin --filter sor --config seq --header
 
 # 1. 跑實驗（只用標準函式庫，工作站可直接跑；可中斷後重跑，已完成的組合會跳過）
-#    課程工作站：run 最多 6 個 thread，要用 --launcher
-python3 scripts/bench.py --frames "data/wads/*.bin" --threads 1 2 4 6     --launcher "run -c {T} --" --verify --dump-labels out/labels --out results/raw.csv
+#    課程工作站（本組統一最多 8 個 thread）：建議用 scripts/run_on_workstation.sh；直接用 --launcher 則每次執行都要排程
+python3 scripts/bench.py --frames "data/wads/*.bin" --threads 1 2 4 6 8   --launcher "run -c {T} --" --verify --dump-labels out/labels --out results/raw.csv
 
 # 2. 逐點比對 Python 標準答案（需要 numpy/scipy；工作站沒有，就把 out/labels 抓回自己電腦跑）
 python scripts/verify.py --frames "data/wads/*.bin" --labels-dir out/labels --wads-labels
@@ -84,23 +192,21 @@ python scripts/analyze.py results/raw.csv --outdir results/
 - `verify.py` 把「相對 margin < 1e-9」的不一致標成 `BOUNDARY`（浮點加總順序造成），其餘才是 `FAIL`。
 - 課程工作站：在登入節點用 `-march=native` 編譯會在計算節點 Illegal instruction（CPU 不同），目前 CMake 沒加，不要加。
 
-## 各自的 TODO
-- **P1**：~~benchmark 腳本與畫圖~~（`bench.py` / `analyze.py`）；取得 WADS 放上工作站，跑標準答案與完整實驗。
-- **P2**：`KDTree::knn_count` 換成樹搜尋（含回溯剪枝），`COUNT` 時累加 `visits`；確認 `max_depth()` 與 leaf size。
-- **P3**：用大資料確認 busy time 與排程開銷合理；設定 `OMP_PROC_BIND=close OMP_PLACES=cores`；`perf stat` 量 cache miss。
+### P2 / P3：建樹、排程與分析筆記
+
+KD-tree 介面見 `docs/KDTREE_API.md`。量測時一律 `OMP_PROC_BIND=close OMP_PLACES=cores`。
   - `./denoise ... --stats`：stderr 印每個 thread 的 busy / 排程開銷 / barrier 等待、綁定設定、`points_ok`
   - `INPUT=frame.bin ./scripts/check_sched.sh`：各設定 × thread 數跑一遍，明細在 `sched_stats.log`
   - `INPUT=frame.bin CPUS=0-15 THREADS=8 ./scripts/perf_cache.sh`：perf stat 量 L1/LLC miss（用 `--repeat` 讓濾波主導計數）
     - 預設 `OMP_WAIT_POLICY=passive`：做完的 thread 睡覺而不空轉，否則 spin-wait 會灌水 cycles 與 IPC
     - 大小核機器要用 `CPUS` 鎖在同一種核心（實驗機 P 核 = CPU 0–15，適用 T ≤ 8）：不鎖的話 perf 的 `cpu_atom` 計數會出現沒有對應 CPU 時間的假數字；E 核也不支援 L1 miss 事件，miss 率只用 P 核計數
     - 比較請看 **LLC miss 絕對次數**，不要看 LLC miss%：KD 順序讓走到 LLC 的存取大幅減少，分母變小，miss% 反而看起來變高
-    - 合成資料結果在 `results/perf_*.csv`（100 萬點、T=8：KD 順序 LLC miss 少 5–11 倍、IPC 1.37 → 2.44、cycles 少 44%）
+    - 合成資料結果在 `results/synthetic/perf_*.csv`（100 萬點、T=8：KD 順序 LLC miss 少 5–11 倍、IPC 1.37 → 2.44、cycles 少 44%）
   - 兩支腳本都預設 `OMP_PROC_BIND=close OMP_PLACES=cores OMP_DYNAMIC=false`
   - P4/P5 若 runtime 給的 thread 比要求少，會用 stride 接手剩下的分配表（不會漏點），並在 stderr 警告
   - `estimate_workload()`（P5 抽樣）已平行化（P2 版本：先循序抽樣並配置 cache，再平行查 kNN）→ 不同 thread 數結果相同
   - `perf` 需要 `kernel.perf_event_paranoid ≤ 1`（實驗機預設是 4）
   - 實驗機 i9-13900KF 是大小核（8P + 16E）：T > 8 時會用到 E-core，λ 與 busy 會受影響，報告要註明
-  - P2 的樹搜尋已合併，可以用大資料跑上面兩支腳本
   - 建樹平行化（`KDTree(pc, leaf, threads, mode)`，CLI `--build seq|task|par`，預設 `par`）
     - `task`：左右子樹各一個 OpenMP task（子樹 < 16384 點不再開 task）；節點依前序編號預先配置 → 樹與 `seq` 逐位元相同
     - `par`：`task` + 子樹 ≥ 65536 點時中位數選取也平行（Floyd–Rivest 概念）：固定 seed 隨機抽 4096 點，取 50% ± 2% 兩個 pivot →
@@ -184,4 +290,4 @@ python scripts/analyze.py results/raw.csv --outdir results/
       先 spin 或 sleep 沒有用，只有先跑過一次平行區域才會消失）。確切原因還沒找到
     - 每個設定都付一樣的成本，P1–P5 的比較不受影響；但建樹時間和整體加速被低估。實際 LiDAR 程式一直在跑，只有第一個 frame 會付
     - 工作站上的建樹加速是 1.8×（冷啟動，本地冷啟動是 2.4×），暖機後會變多少要在工作站上量，不能直接套用本地的 4.6×
-    - 是否在 `main.cpp` 計時前加暖機要三人討論：加了要重跑所有實驗，不加則報告要註明建樹時間含冷啟動成本
+    - 最終沒有在計時前加暖機（加了要重跑所有實驗）；報告中註明建樹時間含冷啟動成本
