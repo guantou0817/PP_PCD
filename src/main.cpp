@@ -22,6 +22,7 @@
 //   --no-deduplicate
 //   --region-csv FILE
 //   --stats
+//   --profile   逐點量 kNN / compute 時間（knn_thread_ms_*、compute_thread_ms_* 欄位；預設關閉，開啟會讓 t_phase1 慢約 5%）
 //   --repeat R
 //   --build seq|task|par
 //   --config seq: sequential baseline
@@ -35,7 +36,7 @@ int main(int argc, char** argv) {
 
     double sample_ratio = 0.02;
 
-    bool verify = false, header = false, stats = false;
+    bool verify = false, header = false, stats = false, profile = false;
     bool deduplicate = true;
     bool disable_cache = false;
 
@@ -61,6 +62,7 @@ int main(int argc, char** argv) {
         else if (k == "--verify") verify = true;
         else if (k == "--header") header = true;
         else if (k == "--stats") stats = true;
+        else if (k == "--profile") profile = true;
         else if (k == "--repeat") repeat = std::max(1, std::stoi(next()));
         else if (k == "--build") build_mode = next();
         else if (k == "--no-deduplicate") deduplicate = false;
@@ -129,6 +131,17 @@ int main(int argc, char** argv) {
         );
 
         t_plan = omp_get_wtime() - t;
+        plan.profile = profile;
+
+        if (stats && config == "P5") {
+            const size_t cached_points = cache.k > 0 ? cache.dist.size() / cache.k : 0;
+            std::cerr << "[P5 Profiling]"
+                      << " estimate_workload = " << plan.t_estimate << " ms"
+                      << ", assign_regions = " << plan.t_assignment << " ms"
+                      << ", cached_points = " << cached_points
+                      << ", cached_distances = " << cache.dist.size()
+                      << '\n';
+        }
     }
 
     // Execute filtering.
